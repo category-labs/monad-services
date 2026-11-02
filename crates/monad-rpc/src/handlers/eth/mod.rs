@@ -136,6 +136,9 @@ impl From<FailureCallResult> for JsonRpcError {
             EthCallResult::OutOfGas => {
                 Self::with_message_and_data(ErrorCode::InternalError, error.message, error.data)
             }
+            EthCallResult::OtherError if error.message == "insufficient balance" => {
+                Self::eth_call_error(msg::INSUFFICIENT_FUNDS.to_string(), error.data)
+            }
             _ => Self::eth_call_error(error.message, error.data),
         }
     }
@@ -153,5 +156,39 @@ impl From<EthCallError> for JsonRpcError {
                 JsonRpcError::eth_call_error(String::from("trace error"), None)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eth_call_insufficient_balance_maps_to_insufficient_funds() {
+        assert_eq!(
+            JsonRpcError::from(EthCallError::Other {
+                message: "insufficient balance".into(),
+            }),
+            JsonRpcError::eth_call_error(msg::INSUFFICIENT_FUNDS.into(), None)
+        );
+        assert_eq!(
+            JsonRpcError::from(EthCallError::Other {
+                message: "bad nonce".into(),
+            }),
+            JsonRpcError::eth_call_error("bad nonce".into(), None)
+        );
+        assert_eq!(
+            JsonRpcError::from(EthCallError::Failure {
+                error_code: EthCallResult::ExecutionError,
+                gas_used: 21_000,
+                gas_refund: 0,
+                message: "execution reverted: insufficient balance".into(),
+                data: Some("0x".into()),
+            }),
+            JsonRpcError::eth_call_execution_revert(
+                "execution reverted: insufficient balance".into(),
+                Some("0x".into()),
+            )
+        );
     }
 }
