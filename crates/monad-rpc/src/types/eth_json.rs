@@ -475,6 +475,8 @@ pub enum SubscriptionKind {
     MonadNewHeads,
     // Subscribes to all logs with their corresponding commit state.
     MonadLogs,
+    // Subscribes to all logs in each block with their corresponding commit state.
+    MonadBlockLogs,
 }
 
 #[derive(Deserialize)]
@@ -496,19 +498,6 @@ impl<'a> EthSubscribeResult<'a> {
             result,
         }
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum SubscriptionResult {
-    // NewHeads and Logs are Geth results that return finalized block details.
-    NewHeads(alloy_rpc_types::eth::Header),
-    Logs(alloy_rpc_types::eth::Log),
-
-    // Returns all headers with their corresponding commit state.
-    MonadNewHeads(MonadNotification<alloy_rpc_types::eth::Header>),
-    // Returns all logs with their corresponding commit state.
-    MonadLogs(MonadNotification<alloy_rpc_types::eth::Log>),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

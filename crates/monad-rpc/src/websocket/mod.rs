@@ -15,3 +15,4 @@
 
 pub mod handler;
 pub mod subscription;
+pub mod types;

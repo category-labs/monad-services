@@ -33,8 +33,11 @@ impl SubscriptionId {
 pub(crate) struct Subscriptions {
     new_heads: HashSet<SubscriptionId>,
     monad_new_heads: HashSet<SubscriptionId>,
+
     logs: HashMap<SubscriptionId, Filter>,
     monad_logs: HashMap<SubscriptionId, Filter>,
+
+    monad_block_logs: HashMap<SubscriptionId, Filter>,
 }
 
 impl Subscriptions {
@@ -54,8 +57,16 @@ impl Subscriptions {
         self.monad_logs.insert(id, filter);
     }
 
+    pub(crate) fn add_monad_block_logs(&mut self, id: SubscriptionId, filter: Filter) {
+        self.monad_block_logs.insert(id, filter);
+    }
+
     pub(crate) fn len(&self) -> usize {
-        self.new_heads.len() + self.monad_new_heads.len() + self.logs.len() + self.monad_logs.len()
+        self.new_heads.len()
+            + self.monad_new_heads.len()
+            + self.logs.len()
+            + self.monad_logs.len()
+            + self.monad_block_logs.len()
     }
 
     pub(crate) fn iter_new_heads(&self) -> impl Iterator<Item = &SubscriptionId> {
@@ -74,6 +85,10 @@ impl Subscriptions {
         self.monad_logs.iter()
     }
 
+    pub(crate) fn iter_monad_block_logs(&self) -> impl Iterator<Item = (&SubscriptionId, &Filter)> {
+        self.monad_block_logs.iter()
+    }
+
     pub(crate) fn remove(&mut self, id: SubscriptionId) -> bool {
         if self.new_heads.remove(&id) {
             return true;
@@ -84,6 +99,9 @@ impl Subscriptions {
         if self.logs.remove(&id).is_some() {
             return true;
         }
-        self.monad_logs.remove(&id).is_some()
+        if self.monad_logs.remove(&id).is_some() {
+            return true;
+        }
+        self.monad_block_logs.remove(&id).is_some()
     }
 }
