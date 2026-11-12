@@ -31,7 +31,10 @@ use serde_json::value::RawValue;
 use tokio::sync::{broadcast, Semaphore, TryAcquireError};
 use tracing::{debug, error, warn};
 
-use super::subscription::{SubscriptionId, Subscriptions};
+use super::{
+    subscription::{SubscriptionId, Subscriptions},
+    types::MonadBlockLogs,
+};
 use crate::{
     event::{
         events::LogNotification, EventServerClientError, EventServerEvent, EventServerSubscription,
@@ -338,6 +341,24 @@ async fn handle_notification(
                     }
                 }
             }
+
+            for (id, filter) in subscriptions.iter_monad_block_logs() {
+                let Some(logs) = apply_logs_filter(filter, header.data.as_ref(), iter_logs())
+                else {
+                    continue;
+                };
+
+                let result = MonadBlockLogs {
+                    block_id: header.block_id,
+                    commit_state,
+                    logs: logs.map(|log| log.data.clone()).collect(),
+                };
+
+                let result = serde_json::value::to_raw_value(&result)
+                    .expect("failed to serialize monadBlockLogs result");
+
+                send_notification(session, id, result, max_response_size).await?;
+            }
         }
     }
 
@@ -460,6 +481,12 @@ async fn handle_request(
                 }
                 (SubscriptionKind::MonadLogs, Params::Logs(filter)) => {
                     subscriptions.add_monad_logs(id, *filter)
+                }
+                (SubscriptionKind::MonadBlockLogs, Params::None) => {
+                    subscriptions.add_monad_block_logs(id, Filter::default())
+                }
+                (SubscriptionKind::MonadBlockLogs, Params::Logs(filter)) => {
+                    subscriptions.add_monad_block_logs(id, *filter)
                 }
                 _ => {
                     let Some(id) = request.id else {
