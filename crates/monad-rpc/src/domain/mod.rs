@@ -17,7 +17,8 @@
 //!
 //! A private domain is a chain of its own, whose triedb `monad-domain` writes. Started with
 //! `--domain-chain-id`, the server serves that triedb, and answers its requests with
-//! [`dispatch`] in place of [`crate::handlers::rpc_select`].
+//! [`dispatch`] in place of [`crate::handlers::rpc_select`]. Every request must carry an
+//! access token; see [`auth`].
 
 use serde_json::value::RawValue;
 
@@ -26,6 +27,8 @@ use crate::{
     middleware::TimingRequestId,
     types::jsonrpc::{ErrorCode, JsonRpcError, RequestParams},
 };
+
+pub mod auth;
 
 /// The methods a private domain serves. Any other method is not found.
 const METHODS: &[&str] = &[
@@ -84,6 +87,8 @@ mod tests {
         test::{call_and_read_body_json, init_service, TestRequest},
         web, App,
     };
+    use alloy_primitives::B256;
+    use alloy_signer_local::PrivateKeySigner;
     use monad_chain_config::{
         MONAD_DEVNET_CHAIN_ID, MONAD_MAINNET_CHAIN_ID, MONAD_TESTNET_CHAIN_ID,
     };
@@ -92,6 +97,7 @@ mod tests {
 
     use super::{dispatch, is_domain_of};
     use crate::{
+        domain::auth::{sign_token, AUTH_HEADER, UNAUTHORIZED_ERROR_CODE},
         handlers::{
             resources::{MonadJsonRootSpanBuilder, MonadRpcResources},
             rpc_handler, rpc_select,
@@ -150,8 +156,9 @@ mod tests {
         assert_eq!(not_served.code, method_not_found);
     }
 
-    /// The error code of the endpoint's response to a method that only the L1 serves.
-    async fn l1_method_error_code(resources: MonadRpcResources) -> Value {
+    /// The response of the endpoint of `resources` to `method` with `token` as the access
+    /// token.
+    async fn response(resources: MonadRpcResources, method: &str, token: Option<String>) -> Value {
         let app = init_service(
             App::new()
                 .wrap(TracingLogger::<MonadJsonRootSpanBuilder>::new())
@@ -159,23 +166,39 @@ mod tests {
                 .service(web::resource("/").route(web::post().to(rpc_handler))),
         )
         .await;
-        let request = TestRequest::post().uri("/").set_json(
-            json!({"jsonrpc": "2.0", "method": "txpool_statusByHash", "params": [], "id": 1}),
-        );
-        let response: Value = call_and_read_body_json(&app, request.to_request()).await;
-        response["error"]["code"].clone()
+        let request = TestRequest::post()
+            .uri("/")
+            .set_json(json!({"jsonrpc": "2.0", "method": method, "params": [], "id": 1}));
+        let request = match token {
+            Some(token) => request.insert_header((AUTH_HEADER, token)),
+            None => request,
+        };
+        call_and_read_body_json(&app, request.to_request()).await
     }
 
     #[actix_web::test]
     async fn endpoint_serves_a_private_domain_by_its_own_rules() {
-        assert_eq!(
-            l1_method_error_code(crate::tests::resources()).await,
-            ErrorCode::InvalidParams as i32
-        );
-        assert_eq!(
-            l1_method_error_code(resources()).await,
-            ErrorCode::MethodNotFound as i32
-        );
+        let method = "txpool_statusByHash";
+        let to_l1 = response(crate::tests::resources(), method, None).await;
+        assert_eq!(to_l1["error"]["code"], ErrorCode::InvalidParams as i32);
+
+        let to_domain = response(resources(), method, None).await;
+        assert_eq!(to_domain["error"]["code"], UNAUTHORIZED_ERROR_CODE);
+    }
+
+    #[actix_web::test]
+    async fn requires_an_access_token() {
+        let signer = PrivateKeySigner::from_bytes(&B256::repeat_byte(0x11)).unwrap();
+        let chain_id_response = |token| response(resources(), "eth_chainId", token);
+
+        let response = chain_id_response(Some(sign_token(&signer, DOMAIN_CHAIN_ID))).await;
+        assert_eq!(response["result"], format!("{DOMAIN_CHAIN_ID:#x}"));
+
+        for token in [None, Some(sign_token(&signer, DOMAIN_CHAIN_ID + 1))] {
+            let response = chain_id_response(token).await;
+            assert_eq!(response["error"]["code"], UNAUTHORIZED_ERROR_CODE);
+            assert!(response.get("result").is_none());
+        }
     }
 
     #[test]
