@@ -56,7 +56,7 @@ use self::{
     txpool::{monad_txpool_statusByAddress, monad_txpool_statusByHash},
 };
 use crate::{
-    domain,
+    domain::{self, access::Caller},
     handlers::{
         debug::{
             MonadDebugTraceBlockByHashParams, MonadDebugTraceBlockByNumberParams,
@@ -103,15 +103,17 @@ pub(crate) fn parse_ethcall_chain_id(chain_id: u64) -> JsonRpcResult<ChainId> {
     }
 }
 
-/// Answers a request with the methods of the L1, or with those a private domain serves.
+/// Answers a request with the methods of the L1, or with those a private domain serves
+/// `caller`.
 async fn dispatch(
     app_state: &MonadRpcResources,
+    caller: Option<Caller>,
     method: &str,
     params: RequestParams<'_>,
     request_id: TimingRequestId,
 ) -> Result<Box<RawValue>, JsonRpcError> {
     if app_state.private_domain {
-        domain::dispatch(app_state, method, params, request_id).await
+        domain::dispatch(app_state, caller, method, params, request_id).await
     } else {
         rpc_select(app_state, method, params, request_id).await
     }
@@ -124,12 +126,17 @@ pub async fn rpc_handler(
     app_state: web::Data<MonadRpcResources>,
     request_id: TimingRequestId,
 ) -> HttpResponse {
-    if app_state.private_domain {
-        if let Err(err) = domain::auth::authenticate(&req, app_state.chain_id) {
-            debug!(%err, "rejected unauthenticated request");
-            return HttpResponse::Ok().json(Response::from_error(err.into()));
+    let caller = if app_state.private_domain {
+        match Caller::from_request(&req, &app_state) {
+            Ok(caller) => Some(caller),
+            Err(err) => {
+                debug!(%err, "rejected unauthenticated request");
+                return HttpResponse::Ok().json(Response::from_error(err.into()));
+            }
         }
-    }
+    } else {
+        None
+    };
 
     let request = match RequestWrapper::from_body_bytes(&body) {
         Ok(req) => req,
@@ -149,7 +156,14 @@ pub async fn rpc_handler(
                 )));
             };
             root_span.record("json_method", &request.method);
-            let result = dispatch(&app_state, &request.method, request.params, request_id).await;
+            let result = dispatch(
+                &app_state,
+                caller,
+                &request.method,
+                request.params,
+                request_id,
+            )
+            .await;
             let Some(id) = request.id.clone() else {
                 debug!(
                     method = %request.method,
@@ -223,7 +237,7 @@ pub async fn rpc_handler(
                         let (state, id, method, params) =
                             (app_state, request.id, request.method, request.params);
 
-                        let result = dispatch(&state, &method, params, request_id).await;
+                        let result = dispatch(&state, caller, &method, params, request_id).await;
 
                         let Some(id) = id else {
                             debug!(%method, ?result, ?request_id, "rpc_batch_notification");
