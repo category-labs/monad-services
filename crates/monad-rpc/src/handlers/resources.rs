@@ -53,6 +53,8 @@ pub struct MonadRpcResources {
     pub metrics: Option<Metrics>,
     pub rpc_comparator: Option<RpcComparator>,
     pub feehistory_limiter: Arc<Semaphore>,
+    /// Whether the triedb is that of a private domain, which [`crate::domain`] serves.
+    pub private_domain: bool,
 }
 
 impl MonadRpcResources {
@@ -77,6 +79,7 @@ impl MonadRpcResources {
         metrics: Option<Metrics>,
         rpc_comparator: Option<RpcComparator>,
         feehistory_max_concurrent_requests: u32,
+        private_domain: bool,
     ) -> Self {
         Self {
             txpool_bridge_client,
@@ -100,6 +103,7 @@ impl MonadRpcResources {
             feehistory_limiter: Arc::new(Semaphore::new(
                 feehistory_max_concurrent_requests as usize,
             )),
+            private_domain,
         }
     }
 }
