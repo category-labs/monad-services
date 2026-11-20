@@ -13,13 +13,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use actix::{Actor, Context};
 use actix_web::{
     dev::{ServiceRequest, ServiceResponse},
     Error,
 };
+use alloy_primitives::Address;
 use monad_triedb_utils::triedb_env::TriedbEnv;
 use tokio::sync::Semaphore;
 use tracing_actix_web::RootSpanBuilder;
@@ -55,6 +56,8 @@ pub struct MonadRpcResources {
     pub feehistory_limiter: Arc<Semaphore>,
     /// Whether the triedb is that of a private domain, which [`crate::domain`] serves.
     pub private_domain: bool,
+    /// The privileged accounts of the private domain.
+    pub privileged_accounts: HashSet<Address>,
 }
 
 impl MonadRpcResources {
@@ -80,6 +83,7 @@ impl MonadRpcResources {
         rpc_comparator: Option<RpcComparator>,
         feehistory_max_concurrent_requests: u32,
         private_domain: bool,
+        privileged_accounts: HashSet<Address>,
     ) -> Self {
         Self {
             txpool_bridge_client,
@@ -104,6 +108,7 @@ impl MonadRpcResources {
                 feehistory_max_concurrent_requests as usize,
             )),
             private_domain,
+            privileged_accounts,
         }
     }
 }

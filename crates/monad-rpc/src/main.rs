@@ -380,6 +380,7 @@ async fn main() -> std::io::Result<()> {
         rpc_comparator.clone(),
         args.feehistory_max_concurrent_requests,
         args.domain_chain_id.is_some(),
+        args.privileged_accounts.iter().copied().collect(),
     );
 
     // Configure the websocket server if enabled
@@ -405,6 +406,7 @@ async fn main() -> std::io::Result<()> {
         info!(
             domain_chain_id,
             l1_chain_id = node_config.chain_id,
+            privileged_accounts = ?args.privileged_accounts,
             "serving the triedb of a private domain"
         );
     }
