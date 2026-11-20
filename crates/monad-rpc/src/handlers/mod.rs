@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use actix_web::{web, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse};
 use futures::StreamExt;
 use monad_tracing_timing::TimingSpanExtension;
 use monad_triedb_utils::triedb_env::Triedb;
@@ -118,10 +118,16 @@ async fn dispatch(
 
 pub async fn rpc_handler(
     root_span: RootSpan,
+    req: HttpRequest,
     body: bytes::Bytes,
     app_state: web::Data<MonadRpcResources>,
     request_id: TimingRequestId,
 ) -> HttpResponse {
+    if let Err(err) = domain::check_access_token(&req, &app_state) {
+        debug!(%err, "rejected unauthenticated request");
+        return HttpResponse::Ok().json(Response::from_error(err.into()));
+    }
+
     let request = match RequestWrapper::from_body_bytes(&body) {
         Ok(req) => req,
         Err(e) => {
