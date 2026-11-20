@@ -41,6 +41,7 @@ alloy-rlp = { version = "0.3", features = ["arrayvec"] }
 alloy-rpc-types = { version = "2.0", default-features = false, features = ["eth"] }
 alloy-signer = "2.0"
 alloy-signer-local = "2.0"
+alloy-sol-types = "1.5"
 arbitrary = "1.4.1"
 async-stream = "0.3.6"
 async-trait = "0.1"

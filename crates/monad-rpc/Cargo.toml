@@ -44,9 +44,10 @@ actix-web = { workspace = true }
 actix-ws = { workspace = true }
 alloy-consensus = { workspace = true }
 alloy-eips = { workspace = true }
-alloy-primitives = { workspace = true }
+alloy-primitives = { workspace = true, features = ["k256"] }
 alloy-rlp = { workspace = true }
 alloy-rpc-types = { workspace = true, features = ["eth"] }
+alloy-sol-types = { workspace = true }
 async-stream = { workspace = true }
 async-trait = { workspace = true }
 auto_impl = { workspace = true }
