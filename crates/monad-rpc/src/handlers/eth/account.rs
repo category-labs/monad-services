@@ -30,7 +30,7 @@ use crate::{
 
 #[derive(Deserialize, Debug, schemars::JsonSchema)]
 pub struct MonadEthGetBalanceParams {
-    account: EthAddress,
+    pub(crate) account: EthAddress,
     block_number: BlockTagOrHash,
 }
 
@@ -198,7 +198,7 @@ pub async fn monad_eth_getStorageValues<T: Triedb>(
 
 #[derive(Deserialize, Debug, schemars::JsonSchema)]
 pub struct MonadEthGetTransactionCountParams {
-    account: EthAddress,
+    pub(crate) account: EthAddress,
     block: BlockTagOrHash,
 }
 

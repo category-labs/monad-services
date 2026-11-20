@@ -16,20 +16,25 @@
 //! Access rules of the domain RPC.
 //!
 //! [`super::auth`] establishes who is calling; this module decides what that account is served.
-//! A caller is either a privileged account of the domain, which is served every method, or any
-//! other account, which is served the [`Policy::Open`] methods only.
+//! A caller is either a privileged account of the domain, which is exempt from every rule, or
+//! any other account, which is served the [`Policy::Open`] methods and its own data:
+//!
+//! | Methods | Rule |
+//! |---|---|
+//! | `eth_getBalance`, `eth_getTransactionCount` | the requested account is the caller |
+//! | `eth_getTransactionByHash` | the caller sent the transaction |
+//! | `eth_getTransactionReceipt` | the caller sent the transaction; its logs are removed |
 
 use actix_web::HttpRequest;
-use alloy_primitives::Address;
+use alloy_consensus::ReceiptEnvelope;
+use alloy_primitives::{Address, Bloom};
+use alloy_rpc_types::TransactionReceipt;
 
 use crate::{
     domain::auth::{authenticate, AuthError},
     handlers::resources::MonadRpcResources,
     types::jsonrpc::JsonRpcError,
 };
-
-/// JSON-RPC error code of a request the authenticated account is not allowed to make.
-pub const FORBIDDEN_ERROR_CODE: i32 = -32007;
 
 /// The account a request is served on behalf of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +50,8 @@ pub struct Caller {
 pub enum Policy {
     /// Every authenticated account.
     Open,
+    /// Every authenticated account, for its own data only.
+    OwnData,
     /// Privileged accounts of the domain.
     PrivilegedOnly,
 }
@@ -62,20 +69,61 @@ impl Caller {
         })
     }
 
-    /// Whether the caller is served a method with `policy`.
-    pub fn authorize(&self, policy: Policy) -> Result<(), JsonRpcError> {
-        match policy {
-            Policy::Open => Ok(()),
-            Policy::PrivilegedOnly if self.privileged => Ok(()),
-            Policy::PrivilegedOnly => Err(JsonRpcError {
-                code: FORBIDDEN_ERROR_CODE,
-                message: format!(
-                    "Forbidden: {} is not a privileged account of the domain",
-                    self.signer
-                ),
-                data: None,
-            }),
+    pub fn require_privileged(&self) -> Result<(), JsonRpcError> {
+        if self.privileged {
+            Ok(())
+        } else {
+            Err(JsonRpcError::forbidden(format!(
+                "{} is not a privileged account of the domain",
+                self.signer
+            )))
         }
+    }
+
+    /// `account` must be the caller.
+    pub fn require_account(&self, account: Address) -> Result<(), JsonRpcError> {
+        if self.privileged || account == self.signer {
+            Ok(())
+        } else {
+            Err(JsonRpcError::forbidden(format!(
+                "{account} is not the authenticated account {}",
+                self.signer
+            )))
+        }
+    }
+
+    /// The caller must be the sender of the transaction that `item` is, or is derived from. A
+    /// missing item passes through.
+    pub fn require_sender<T>(
+        &self,
+        item: Option<T>,
+        sender: impl FnOnce(&T) -> Address,
+    ) -> Result<Option<T>, JsonRpcError> {
+        match item {
+            Some(item) if !self.privileged && sender(&item) != self.signer => {
+                Err(JsonRpcError::forbidden(format!(
+                    "the transaction was not sent by the authenticated account {}",
+                    self.signer
+                )))
+            }
+            item => Ok(item),
+        }
+    }
+
+    /// Removes the logs of `receipt`.
+    pub fn remove_logs(&self, receipt: &mut TransactionReceipt) {
+        if self.privileged {
+            return;
+        }
+        let inner = match &mut receipt.inner {
+            ReceiptEnvelope::Legacy(inner)
+            | ReceiptEnvelope::Eip2930(inner)
+            | ReceiptEnvelope::Eip1559(inner)
+            | ReceiptEnvelope::Eip4844(inner)
+            | ReceiptEnvelope::Eip7702(inner) => inner,
+        };
+        inner.receipt.logs.clear();
+        inner.logs_bloom = Bloom::ZERO;
     }
 }
 
@@ -83,26 +131,49 @@ impl Caller {
 mod tests {
     use alloy_primitives::Address;
 
-    use super::{Caller, Policy, FORBIDDEN_ERROR_CODE};
+    use super::Caller;
+    use crate::types::jsonrpc::{ErrorCode, JsonRpcError};
+
+    const SIGNER: Address = Address::repeat_byte(0x11);
+    const OTHER: Address = Address::repeat_byte(0x22);
+
+    const USER: Caller = Caller {
+        signer: SIGNER,
+        privileged: false,
+    };
+    const PRIVILEGED: Caller = Caller {
+        signer: SIGNER,
+        privileged: true,
+    };
+
+    fn assert_forbidden<T: std::fmt::Debug>(result: Result<T, JsonRpcError>) {
+        let err = result.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forbidden as i32);
+        assert!(err.message.starts_with("Forbidden: "), "{err:?}");
+    }
 
     #[test]
-    fn privileged_only_methods_are_forbidden_to_other_accounts() {
-        let signer = Address::repeat_byte(0x11);
-        let privileged = Caller {
-            signer,
-            privileged: true,
-        };
-        let user = Caller {
-            signer,
-            privileged: false,
-        };
+    fn only_privileged_accounts_pass_as_privileged() {
+        assert!(PRIVILEGED.require_privileged().is_ok());
+        assert_forbidden(USER.require_privileged());
+    }
 
-        assert!(privileged.authorize(Policy::Open).is_ok());
-        assert!(privileged.authorize(Policy::PrivilegedOnly).is_ok());
-        assert!(user.authorize(Policy::Open).is_ok());
+    #[test]
+    fn account_must_be_the_caller() {
+        assert!(USER.require_account(SIGNER).is_ok());
+        assert_forbidden(USER.require_account(OTHER));
+        assert!(PRIVILEGED.require_account(OTHER).is_ok());
+    }
 
-        let err = user.authorize(Policy::PrivilegedOnly).unwrap_err();
-        assert_eq!(err.code, FORBIDDEN_ERROR_CODE);
-        assert!(err.message.starts_with("Forbidden: "), "{err:?}");
+    #[test]
+    fn sender_must_be_the_caller() {
+        let sender = |sender: &Address| *sender;
+        assert_eq!(USER.require_sender(Some(SIGNER), sender), Ok(Some(SIGNER)));
+        assert_eq!(USER.require_sender(None, sender), Ok(None));
+        assert_forbidden(USER.require_sender(Some(OTHER), sender));
+        assert_eq!(
+            PRIVILEGED.require_sender(Some(OTHER), sender),
+            Ok(Some(OTHER))
+        );
     }
 }

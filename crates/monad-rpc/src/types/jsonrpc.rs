@@ -378,6 +378,7 @@ pub enum ErrorCode {
     InternalError = -32603,
     MethodNotSupported = -32004,
     ResourceNotFound = -32001,
+    Forbidden = -32007,
 }
 
 impl ErrorCode {
@@ -399,6 +400,7 @@ impl ErrorCode {
             Self::InternalError => "Internal error",
             Self::MethodNotSupported => "Method not supported",
             Self::ResourceNotFound => "Resource not found",
+            Self::Forbidden => "Forbidden",
         }
     }
 }
@@ -470,6 +472,11 @@ impl JsonRpcError {
             ErrorCode::InternalError,
             format!("Internal error: {}", message),
         )
+    }
+
+    /// The error of a request the authenticated account is not allowed to make.
+    pub fn forbidden(message: String) -> Self {
+        Self::with_message(ErrorCode::Forbidden, format!("Forbidden: {message}"))
     }
 
     pub fn txn_decode_error() -> Self {
