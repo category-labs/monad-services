@@ -128,9 +128,9 @@ pub async fn rpc_handler(
 ) -> HttpResponse {
     let caller = if app_state.private_domain {
         match domain::caller(&req, &app_state) {
-            Ok(caller) => Some(caller),
+            Ok(caller) => caller,
             Err(err) => {
-                debug!(%err, "rejected unauthenticated request");
+                debug!(%err, "rejected invalid access token");
                 return HttpResponse::Ok().json(Response::from_error(err.into()));
             }
         }
