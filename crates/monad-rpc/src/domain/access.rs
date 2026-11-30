@@ -18,7 +18,7 @@
 //! [`super::auth`] establishes who is calling; this module decides what that account is served.
 //! A caller is either a privileged account of the domain, which is exempt from every rule but
 //! that of a call, or any other account, which is served the [`Policy::Open`] methods and its
-//! own data:
+//! own data. A request without a token is served the [`Policy::Open`] methods only.
 //!
 //! | Methods | Rule |
 //! |---|---|
@@ -82,7 +82,7 @@ const CALL_PARAMS_BEFORE_OVERRIDES: usize = 2;
 /// Who a method is served to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
-    /// Every authenticated account.
+    /// Anyone, with or without an access token.
     Open,
     /// Every authenticated account, for its own data only.
     OwnData,
@@ -93,16 +93,17 @@ pub enum Policy {
 }
 
 impl Caller {
-    /// The caller that the access token of a request to a private domain authenticates.
+    /// The caller that the access token of a request to a private domain authenticates. A
+    /// request without a token has none.
     pub fn from_request(
         req: &HttpRequest,
         resources: &MonadRpcResources,
-    ) -> Result<Self, AuthError> {
+    ) -> Result<Option<Self>, AuthError> {
         let signer = authenticate(req, resources.chain_id)?;
-        Ok(Self {
+        Ok(signer.map(|signer| Self {
             signer,
             privileged: resources.privileged_accounts.contains(&signer),
-        })
+        }))
     }
 
     pub fn require_privileged(&self) -> Result<(), JsonRpcError> {
