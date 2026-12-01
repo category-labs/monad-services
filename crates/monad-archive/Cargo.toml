@@ -30,10 +30,6 @@ default = []
 mongodb-integration-tests = []
 
 [dependencies]
-monad-compress = { workspace = true }
-monad-eth-types = { workspace = true }
-monad-triedb-utils = { workspace = true }
-monad-types = { workspace = true }
 
 alloy-consensus = { workspace = true, features = ["k256"] }
 alloy-eips = { workspace = true }
@@ -54,6 +50,10 @@ enum_dispatch = { workspace = true }
 eyre = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
+monad-compress = { workspace = true }
+monad-eth-types = { workspace = true }
+monad-triedb-utils = { workspace = true }
+monad-types = { workspace = true }
 mongodb = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true, features = ["metrics", "grpc-tonic"] }

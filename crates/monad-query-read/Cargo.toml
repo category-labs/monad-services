@@ -4,19 +4,19 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-monad-query-schema = { workspace = true }
-monad-query-types = { workspace = true }
 
 alloy-consensus = { workspace = true }
-alloy-eips = { workspace = true }
 alloy-eip2930 = { workspace = true }
 alloy-eip7702 = { workspace = true }
+alloy-eips = { workspace = true }
 alloy-primitives = { workspace = true, features = ["rlp", "serde"] }
 alloy-rlp = { workspace = true, features = ["derive"] }
 bytes = { workspace = true }
 dashmap = { workspace = true }
 futures = { workspace = true }
 itertools = { workspace = true }
+monad-query-schema = { workspace = true }
+monad-query-types = { workspace = true }
 pin-project-lite = { workspace = true }
 roaring = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

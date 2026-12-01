@@ -4,15 +4,15 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-monad-query-types = { workspace = true }
 
 alloy-consensus = { workspace = true }
-alloy-eips = { workspace = true }
 alloy-eip2930 = { workspace = true }
 alloy-eip7702 = { workspace = true }
+alloy-eips = { workspace = true }
 alloy-primitives = { workspace = true, features = ["rlp"] }
 alloy-rlp = { workspace = true, features = ["derive"] }
 bytes = { workspace = true }
+monad-query-types = { workspace = true }
 num_enum = { workspace = true }
 roaring = { workspace = true }
 strum = { workspace = true }

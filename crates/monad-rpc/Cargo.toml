@@ -20,26 +20,6 @@ default = ["jemallocator"]
 jemallocator = ["tikv-jemallocator", "monad-pprof/jemallocator"]
 
 [dependencies]
-monad-archive = { workspace = true }
-monad-chain-config = { workspace = true }
-monad-eth-txpool-ipc = { workspace = true }
-monad-eth-txpool-types = { workspace = true }
-monad-eth-types = { workspace = true }
-monad-ethcall = { workspace = true }
-monad-event-ring = { workspace = true }
-monad-exec-events = { workspace = true, features = ["alloy"] }
-monad-metrics = { workspace = true }
-monad-node-config = { workspace = true, features = ["crypto"] }
-monad-pprof = { workspace = true }
-monad-query-read = { workspace = true }
-monad-query-schema = { workspace = true }
-monad-query-store = { workspace = true }
-monad-query-types = { workspace = true }
-monad-rpc-docs = { workspace = true }
-monad-tracing-timing = { workspace = true }
-monad-triedb-utils = { workspace = true }
-monad-types = { workspace = true }
-monad-version = { workspace = true }
 
 actix = { workspace = true }
 actix-http = { workspace = true }
@@ -67,6 +47,26 @@ futures-util = { workspace = true }
 hex = { workspace = true }
 inotify = { workspace = true }
 itertools = { workspace = true }
+monad-archive = { workspace = true }
+monad-chain-config = { workspace = true }
+monad-eth-txpool-ipc = { workspace = true }
+monad-eth-txpool-types = { workspace = true }
+monad-eth-types = { workspace = true }
+monad-ethcall = { workspace = true }
+monad-event-ring = { workspace = true }
+monad-exec-events = { workspace = true, features = ["alloy"] }
+monad-metrics = { workspace = true }
+monad-node-config = { workspace = true, features = ["crypto"] }
+monad-pprof = { workspace = true }
+monad-query-read = { workspace = true }
+monad-query-schema = { workspace = true }
+monad-query-store = { workspace = true }
+monad-query-types = { workspace = true }
+monad-rpc-docs = { workspace = true }
+monad-tracing-timing = { workspace = true }
+monad-triedb-utils = { workspace = true }
+monad-types = { workspace = true }
+monad-version = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
 opentelemetry_sdk = { workspace = true, features = ["rt-tokio", "trace"] }
 pin-project = { workspace = true }
@@ -95,7 +95,6 @@ optional = true
 monad-version = { workspace = true }
 
 [dev-dependencies]
-monad-eth-testutil = { workspace = true }
 
 actix-test = { workspace = true }
 alloy-consensus = { workspace = true, features = ["arbitrary", "k256"] }
@@ -104,6 +103,7 @@ alloy-signer = { workspace = true }
 alloy-signer-local = { workspace = true }
 arbitrary = { workspace = true }
 criterion = { workspace = true }
+monad-eth-testutil = { workspace = true }
 paste = { workspace = true }
 proptest = { workspace = true }
 reqwest = { workspace = true }

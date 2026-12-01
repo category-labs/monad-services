@@ -3,31 +3,6 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.dependencies]
-monad-archive         = { path = "./crates/monad-archive" }
-monad-query-read      = { path = "./crates/monad-query-read" }
-monad-query-schema    = { path = "./crates/monad-query-schema" }
-monad-query-store     = { path = "./crates/monad-query-store" }
-monad-query-types     = { path = "./crates/monad-query-types" }
-monad-query-write     = { path = "./crates/monad-query-write" }
-monad-rpc-docs        = { path = "./crates/monad-rpc/monad-rpc-docs" }
-monad-rpc-docs-derive = { path = "./crates/monad-rpc/monad-rpc-docs/monad-rpc-docs-derive" }
-
-monad-chain-config     = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-compress         = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-eth-testutil     = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-eth-txpool-ipc   = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-eth-txpool-types = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-eth-types        = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-ethcall          = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-event-ring       = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-exec-events      = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-metrics          = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-node-config      = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-pprof            = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-tracing-timing   = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-triedb-utils     = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-types            = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
-monad-version          = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
 
 actix = "0.13"
 actix-http = { version = "3.11.1", default-features = false }
@@ -40,12 +15,12 @@ alloy-eip2930 = "0.2.3"
 alloy-eip7702 = "0.6.3"
 alloy-eips = "2.0"
 alloy-primitives = "1.5"
-alloy-sol-types = "1.5"
 alloy-rlp = { version = "0.3", features = ["arrayvec"] }
 alloy-rpc-client = "2.0"
 alloy-rpc-types = { version = "2.0", default-features = false, features = ["eth"] }
 alloy-signer = "2.0"
 alloy-signer-local = "2.0"
+alloy-sol-types = "1.5"
 arbitrary = "1.4.1"
 async-stream = "0.3.6"
 async-trait = "0.1"
@@ -72,6 +47,31 @@ inotify = "0.11"
 inventory = "0.3"
 itertools = "0.13.0"
 libsqlite3-sys = "=0.37.0"
+monad-archive         = { path = "./crates/monad-archive" }
+
+monad-chain-config     = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-compress         = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-eth-testutil     = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-eth-txpool-ipc   = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-eth-txpool-types = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-eth-types        = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-ethcall          = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-event-ring       = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-exec-events      = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-metrics          = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-node-config      = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-pprof            = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-query-read      = { path = "./crates/monad-query-read" }
+monad-query-schema    = { path = "./crates/monad-query-schema" }
+monad-query-store     = { path = "./crates/monad-query-store" }
+monad-query-types     = { path = "./crates/monad-query-types" }
+monad-query-write     = { path = "./crates/monad-query-write" }
+monad-rpc-docs        = { path = "./crates/monad-rpc/monad-rpc-docs" }
+monad-rpc-docs-derive = { path = "./crates/monad-rpc/monad-rpc-docs/monad-rpc-docs-derive" }
+monad-tracing-timing   = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-triedb-utils     = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-types            = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
+monad-version          = { git = "https://github.com/category-labs/monad-bft", rev = "59323b120b272e318ffc91b2b3df12aaad793264" }
 mongodb = { version = "3.7.0", default-features = false, features = ["compat-3-0-0", "dns-resolver", "openssl-tls"] }
 num_enum = "0.7.6"
 once_cell = "1.19.0"
@@ -92,8 +92,8 @@ regex = "1.10.2"
 reqwest = { version = "0.12.28", features = ["json"] }
 roaring = "=0.11.5"
 rocksdb = "=0.25.0"
-scylla = { version = "1.10.0", default-features = false }
 schemars = "0.8.21"
+scylla = { version = "1.10.0", default-features = false }
 serde = "1.0"
 serde_cbor = "0.11.2"
 serde_json = "1.0"

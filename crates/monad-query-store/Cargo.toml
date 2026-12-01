@@ -13,7 +13,6 @@ scylla = ["dep:scylla"]
 sqlite = ["dep:libsqlite3-sys", "dep:sqlx"]
 
 [dependencies]
-monad-query-types = { workspace = true }
 
 aws-config = { workspace = true, optional = true }
 aws-sdk-s3 = { workspace = true, optional = true }
@@ -21,6 +20,7 @@ bytes = { workspace = true }
 futures = { workspace = true, optional = true }
 governor = { workspace = true, optional = true }
 libsqlite3-sys = { workspace = true, optional = true }
+monad-query-types = { workspace = true }
 rocksdb = { workspace = true, optional = true }
 scylla = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
