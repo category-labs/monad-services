@@ -226,19 +226,31 @@ where
         Ok(())
     }
 
-    fn prepare_flush(&self) -> QueryResult<Option<FlushBatch>> {
+    fn prepare_flush(&mut self) -> QueryResult<Option<FlushBatch>> {
         if self.pending.is_empty() {
             return Ok(None);
         }
 
+        // Read anything derived from the pending length before taking ownership.
         let next_block = self.next_block_number()?;
         let mut next_tx = self.state.next_tx_id;
         let mut next_log = self.state.next_log_id;
         let mut next_trace = self.state.next_trace_id;
 
-        let mut blocks = Vec::with_capacity(self.pending.len());
+        // Consume the pending blocks rather than deep-cloning each EvmBlock (all
+        // txs/logs/traces) into the batch: a successful flush clears `pending`
+        // anyway, so the clone was pure overhead. On an error the process exits
+        // and re-indexes this range from the block source, so dropping the taken
+        // blocks here is safe.
+        let pending = std::mem::take(&mut self.pending);
+        let indexed_start = self
+            .state
+            .indexed_start
+            .or_else(|| pending.first().map(EvmBlock::block_number));
 
-        for block in &self.pending {
+        let mut blocks = Vec::with_capacity(pending.len());
+
+        for block in pending {
             let txs = range(next_tx, block.txs.len())?;
             let logs = range(next_log, block.txs.iter().map(|tx| tx.logs.len()).sum())?;
             let traces = range(next_trace, block.txs.iter().map(|tx| tx.traces.len()).sum())?;
@@ -254,7 +266,7 @@ where
                 .ok_or(QueryError::InvalidBlock("trace ID overflow"))?;
 
             blocks.push(AssignedBlock {
-                block: block.clone(),
+                block,
                 logs,
                 txs,
                 traces,
@@ -264,10 +276,7 @@ where
         Ok(Some(FlushBatch {
             blocks,
             state: StateIndex {
-                indexed_start: self
-                    .state
-                    .indexed_start
-                    .or_else(|| self.pending.first().map(EvmBlock::block_number)),
+                indexed_start,
                 next_block_id: next_block,
                 next_tx_id: next_tx,
                 next_log_id: next_log,
