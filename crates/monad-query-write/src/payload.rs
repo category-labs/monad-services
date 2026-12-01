@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 use std::{collections::BTreeMap, time::Instant};
 
 use alloy_rlp::encode;
@@ -66,13 +67,17 @@ where
                         Family::Log => (a.logs.first_primary_id, a.logs.count),
                         Family::Trace => (a.traces.first_primary_id, a.traces.count),
                     };
-                    (0..count).map(move |i| {
+                    // Encode every row for this (block, family) in one pass, in id
+                    // order. Previously each item called row_bytes(block, family, i),
+                    // which rescanned the block from the start to locate the i-th
+                    // log/trace -- O(n^2) per block. One pass is O(n).
+                    let rows = family_row_bytes(&a.block, family);
+                    debug_assert_eq!(rows.len() as u64, u64::from(count));
+                    (0..count).zip(rows).map(move |(i, bytes)| {
                         let id = PrimaryId::new(first.as_u64() + u64::from(i));
                         (
                             PayloadKey::from_id(family, id.as_u64()),
-                            PayloadItem {
-                                bytes: row_bytes(&a.block, family, i as usize).into(),
-                            },
+                            PayloadItem { bytes: bytes.into() },
                             id,
                         )
                     })
@@ -180,29 +185,24 @@ where
     })
 }
 
-fn row_bytes(block: &EvmBlock, family: Family, index: usize) -> Vec<u8> {
+// Encode every payload row for one block/family in id order. This mirrors the
+// per-index encoding that row_bytes() used to do, but in a single O(n) pass
+// instead of one O(n) rescan per item.
+fn family_row_bytes(block: &EvmBlock, family: Family) -> Vec<Vec<u8>> {
     match family {
-        Family::BlockHeader => encode(&block.header),
-        Family::Transaction => encode(&block.txs[index].envelope),
-        Family::Log => {
-            let mut remaining = index;
-            for (tx_index, tx) in block.txs.iter().enumerate() {
-                if remaining < tx.logs.len() {
-                    let log = &tx.logs[remaining];
-                    return encode(log);
-                }
-                remaining -= tx.logs.len();
-            }
-            unreachable!("log index")
-        }
-        Family::Trace => {
-            let trace = block
-                .txs
-                .iter()
-                .flat_map(|tx| tx.traces.iter())
-                .nth(index)
-                .expect("trace index");
-            encode(trace)
-        }
+        Family::BlockHeader => vec![encode(&block.header)],
+        Family::Transaction => block.txs.iter().map(|tx| encode(&tx.envelope)).collect(),
+        Family::Log => block
+            .txs
+            .iter()
+            .flat_map(|tx| tx.logs.iter())
+            .map(|log| encode(log))
+            .collect(),
+        Family::Trace => block
+            .txs
+            .iter()
+            .flat_map(|tx| tx.traces.iter())
+            .map(|trace| encode(trace))
+            .collect(),
     }
 }

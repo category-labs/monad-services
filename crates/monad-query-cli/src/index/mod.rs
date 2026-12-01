@@ -138,45 +138,87 @@ async fn index_range(
         .map_err(|_| eyre::eyre!("fetch batch size does not fit in a block number"))?;
     let mut pending_blocks = 0;
 
-    while next_block <= latest_block {
-        let batch_end = next_block
-            .checked_add(batch_size - 1)
-            .unwrap_or(latest_block)
-            .min(latest_block);
-        info!(
-            first_block = next_block,
-            last_block = batch_end,
-            count = batch_end - next_block + 1,
-            "fetching block batch"
-        );
-        let blocks = futures::stream::iter(next_block..=batch_end)
-            .map(|block_number| read_finalized_block(reader, block_number))
-            .buffered(fetch_concurrency)
-            .try_collect::<Vec<_>>()
-            .await?;
+    // Pipeline the fetch of the next batch with the append+flush of the current
+    // one. A buffered stream only advances while it is polled, so fetching a
+    // batch and *then* flushing it leaves the fetchers idle for the whole flush.
+    // Driving the next fetch and the current append/flush under one join lets the
+    // next batch download while the current batch is being written. Append order
+    // is still enforced by writer.append ("finalized blocks must be appended in
+    // order"), and the fetch only reorders I/O, never the commit.
+    let mut fetch_from = next_block;
+    let mut blocks =
+        fetch_batch(reader, fetch_from, latest_block, batch_size, fetch_concurrency).await?;
 
-        for block in blocks {
-            let block_number = block.block_number();
-            writer
-                .append(block)
-                .map_err(|error| eyre::eyre!("append block {block_number}: {error}"))?;
-            next_block = next_block
-                .checked_add(1)
-                .ok_or_else(|| eyre::eyre!("block number overflow"))?;
-            pending_blocks += 1;
-            debug!(block_number, pending_blocks, "appended block");
-            if pending_blocks >= flush_every_blocks {
-                info!(pending_blocks, "flushing indexed blocks");
-                writer.flush().await.wrap_err("flush query writer")?;
-                pending_blocks = 0;
+    while !blocks.is_empty() {
+        let next_fetch_from = fetch_from + blocks.len() as u64;
+
+        let append_and_flush = async {
+            for block in blocks {
+                let block_number = block.block_number();
+                writer
+                    .append(block)
+                    .map_err(|error| eyre::eyre!("append block {block_number}: {error}"))?;
+                next_block = next_block
+                    .checked_add(1)
+                    .ok_or_else(|| eyre::eyre!("block number overflow"))?;
+                pending_blocks += 1;
+                debug!(block_number, pending_blocks, "appended block");
+                if pending_blocks >= flush_every_blocks {
+                    info!(pending_blocks, "flushing indexed blocks");
+                    writer.flush().await.wrap_err("flush query writer")?;
+                    pending_blocks = 0;
+                }
             }
-        }
+            Ok::<(), eyre::Report>(())
+        };
+        let prefetch = fetch_batch(
+            reader,
+            next_fetch_from,
+            latest_block,
+            batch_size,
+            fetch_concurrency,
+        );
+
+        let (appended, prefetched) = futures::future::join(append_and_flush, prefetch).await;
+        appended?;
+        blocks = prefetched?;
+        fetch_from = next_fetch_from;
     }
 
     if pending_blocks != 0 {
         writer.flush().await.wrap_err("flush query writer")?;
     }
     Ok(next_block)
+}
+
+/// Fetch the finalized blocks in `[from, from + batch_size)` (clamped to
+/// `latest_block`), decoding them concurrently. Returns an empty vec once
+/// `from` has passed `latest_block`.
+async fn fetch_batch(
+    reader: &impl BlockDataReader,
+    from: u64,
+    latest_block: u64,
+    batch_size: u64,
+    fetch_concurrency: usize,
+) -> Result<Vec<EvmBlock>> {
+    if from > latest_block {
+        return Ok(Vec::new());
+    }
+    let batch_end = from
+        .checked_add(batch_size - 1)
+        .unwrap_or(latest_block)
+        .min(latest_block);
+    info!(
+        first_block = from,
+        last_block = batch_end,
+        count = batch_end - from + 1,
+        "fetching block batch"
+    );
+    futures::stream::iter(from..=batch_end)
+        .map(|block_number| read_finalized_block(reader, block_number))
+        .buffered(fetch_concurrency)
+        .try_collect::<Vec<_>>()
+        .await
 }
 
 async fn read_finalized_block(
