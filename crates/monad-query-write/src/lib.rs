@@ -222,7 +222,10 @@ where
     /// the first primary id of every family at each block boundary, so the
     /// cumulative tx/log/trace cursors at the start of `block` are recoverable
     /// directly from durable metadata (which is flushed before payload).
-    pub async fn rewind_to(&mut self, block: u64) -> QueryResult<()> {
+    ///
+    /// Returns the effective rewind block, which may be clamped up to
+    /// `indexed_start`.
+    pub async fn rewind_to(&mut self, block: u64) -> QueryResult<u64> {
         let indexed_start = self.state.indexed_start.ok_or(QueryError::InvalidBlock(
             "cannot rewind before indexing has started",
         ))?;
@@ -249,19 +252,27 @@ where
         }
         let [next_tx_id, next_log_id, next_trace_id] = family_first_id;
 
-        let last_block_hash = match block.checked_sub(1) {
-            Some(block_height) => Some(
+        // At `indexed_start` there is no indexed predecessor, so there is no
+        // parent hash to chain the first replayed block against. Mirror
+        // `start_at` and leave `last_block_hash` unset (append skips the parent
+        // check for it) rather than reading a `block_hash` row that was never
+        // written for the block before the indexed range.
+        let last_block_hash = if block == indexed_start {
+            None
+        } else {
+            Some(
                 self.tables
                     .metadata
                     .block_hash
-                    .get(&MetadataBlockHashKey { block_height })
+                    .get(&MetadataBlockHashKey {
+                        block_height: block - 1,
+                    })
                     .await?
                     .ok_or(QueryError::MissingData(
                         "rewind target predecessor is missing block hash",
                     ))?
                     .0,
-            ),
-            None => None,
+            )
         };
 
         let state = StateIndex {
@@ -280,7 +291,7 @@ where
         self.pending.clear();
         self.last_block_hash = last_block_hash;
         self.state = state;
-        Ok(())
+        Ok(block)
     }
 
     pub fn append(&mut self, block: EvmBlock) -> QueryResult<()> {
