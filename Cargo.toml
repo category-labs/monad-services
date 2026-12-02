@@ -37,6 +37,7 @@ actix-ws = "0.3.0"
 alloy-consensus = "2.0"
 alloy-eips = "2.0"
 alloy-primitives = "1.5"
+alloy-sol-types = "1.5"
 alloy-rlp = { version = "0.3", features = ["arrayvec"] }
 alloy-rpc-types = { version = "2.0", default-features = false, features = ["eth"] }
 alloy-signer = "2.0"
