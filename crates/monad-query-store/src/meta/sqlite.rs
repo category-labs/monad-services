@@ -13,12 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{
-    collections::HashMap,
-    str::FromStr,
-    sync::{Arc, RwLock},
-    time::Duration,
-};
+use std::{str::FromStr, sync::Arc, time::Duration};
 
 use monad_query_types::{
     store::meta::{
@@ -30,7 +25,7 @@ use monad_query_types::{
 };
 use sqlx::{
     sqlite::{SqliteArguments, SqliteConnectOptions, SqlitePoolOptions},
-    Column as SqlxColumn, Row, Sqlite, SqlitePool, TypeInfo,
+    Column as SqlxColumn, Row, Sqlite, SqlitePool,
 };
 use tokio::sync::OnceCell;
 
@@ -52,9 +47,7 @@ impl SqliteMetaStoreConfig {
 #[derive(Clone)]
 pub struct SqliteMetaStore {
     pool: SqlitePool,
-
     max_variable_number: Arc<OnceCell<usize>>,
-    definitions: Arc<RwLock<HashMap<MetaTableId, MetaTableDef>>>,
 }
 
 impl SqliteMetaStore {
@@ -76,7 +69,6 @@ impl SqliteMetaStore {
         Self {
             pool,
             max_variable_number: Arc::new(OnceCell::new()),
-            definitions: Arc::default(),
         }
     }
 
@@ -84,12 +76,10 @@ impl SqliteMetaStore {
         self.max_variable_number
             .get_or_try_init(|| async {
                 let mut connection = self.pool.acquire().await.map_err(error("acquire"))?;
-
                 let mut handle = connection
                     .lock_handle()
                     .await
                     .map_err(error("lock handle"))?;
-
                 // SAFETY: SQLx guarantees the worker is stopped while the handle is locked.
                 let limit = unsafe {
                     libsqlite3_sys::sqlite3_limit(
@@ -98,165 +88,12 @@ impl SqliteMetaStore {
                         -1,
                     )
                 };
-
                 usize::try_from(limit).map_err(|_| {
                     QueryError::Backend("sqlite reported an invalid variable limit".into())
                 })
             })
             .await
             .copied()
-    }
-
-    fn decode_row(
-        &self,
-        table: MetaTableId,
-        row: sqlx::sqlite::SqliteRow,
-        key: MetaKey,
-    ) -> QueryResult<MetaRow> {
-        let definition = self
-            .definitions
-            .read()
-            .expect("metadata definitions lock is not poisoned")
-            .get(&table)
-            .copied();
-        let columns = row
-            .columns()
-            .iter()
-            .filter(|column| {
-                !Self::key_columns(&key).any(|key_column| key_column.column == column.name())
-            })
-            .map(|column| {
-                let name = column.name();
-                let is_bool = definition
-                    .and_then(|definition| {
-                        definition.columns.iter().find(|column| column.name == name)
-                    })
-                    .map_or_else(
-                        || column.type_info().name() == "BOOLEAN",
-                        |column| column.kind == CellType::Bool,
-                    );
-                let value = if is_bool {
-                    row.try_get::<i64, _>(name)
-                        .map(|value| CellValue::Bool(value != 0))
-                } else {
-                    row.try_get::<i64, _>(name)
-                        .map(|value| CellValue::Number(value.to_string()))
-                        .or_else(|_| {
-                            row.try_get::<Vec<u8>, _>(name)
-                                .map(|value| CellValue::Bytes(value.into_boxed_slice()))
-                        })
-                }
-                .map_err(|_| Self::unsupported_column(name))?;
-
-                Ok(Cell::new(name.to_owned(), value))
-            })
-            .collect::<QueryResult<Box<[_]>>>()?;
-
-        Ok(MetaRow { key, columns })
-    }
-
-    fn definition_columns(definition: MetaTableDef) -> impl Iterator<Item = &'static ColumnDef> {
-        definition
-            .partition_key
-            .iter()
-            .chain(definition.clustering_key)
-            .chain(definition.columns)
-    }
-
-    fn key_columns(key: &MetaKey) -> impl Iterator<Item = &Cell> + Clone {
-        key.partition.iter().chain(key.clustering.iter())
-    }
-
-    fn row_columns(row: &MetaRow) -> impl Iterator<Item = &Cell> + Clone {
-        Self::key_columns(&row.key).chain(row.columns.iter())
-    }
-
-    fn equality_predicate<'a>(columns: impl Iterator<Item = &'a Cell>) -> String {
-        columns
-            .map(|column| format!("{} = ?", quote(&column.column)))
-            .collect::<Vec<_>>()
-            .join(" AND ")
-    }
-
-    fn placeholders(count: usize) -> String {
-        std::iter::repeat_n("?", count)
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    fn insert_sql<'a>(
-        table: MetaTableId,
-        columns: impl Iterator<Item = &'a Cell>,
-        row_count: usize,
-    ) -> String {
-        let names = columns
-            .map(|column| quote(&column.column))
-            .collect::<Vec<_>>();
-        let row_placeholders = format!("({})", Self::placeholders(names.len()));
-        let names = names.join(", ");
-        let values = std::iter::repeat_n(row_placeholders.as_str(), row_count)
-            .collect::<Vec<_>>()
-            .join(", ");
-
-        format!(
-            "INSERT OR REPLACE INTO {} ({names}) VALUES {values}",
-            quote(table.as_str())
-        )
-    }
-
-    fn bind_values<'a, 'q>(
-        query: sqlx::query::Query<'q, Sqlite, SqliteArguments>,
-        values: impl IntoIterator<Item = &'a CellValue>,
-    ) -> QueryResult<sqlx::query::Query<'q, Sqlite, SqliteArguments>> {
-        values.into_iter().try_fold(query, |query, value| {
-            Ok(match value {
-                CellValue::Bool(value) => query.bind(i64::from(*value)),
-                CellValue::Number(value) => query.bind(value.parse::<i64>().map_err(|_| {
-                    QueryError::InvalidRequest("SQLite numbers must be signed 64-bit integers")
-                })?),
-                CellValue::Bytes(value) => query.bind(value.to_vec()),
-            })
-        })
-    }
-
-    fn row_key(
-        row: &sqlx::sqlite::SqliteRow,
-        partition: RowCells,
-        clustering: &Cell,
-    ) -> QueryResult<MetaKey> {
-        let name = clustering.column.as_ref();
-        let value = match &clustering.value {
-            CellValue::Bool(_) => row
-                .try_get::<i64, _>(name)
-                .map(|value| CellValue::Bool(value != 0)),
-            CellValue::Number(_) => row
-                .try_get::<i64, _>(name)
-                .map(|value| CellValue::Number(value.to_string())),
-            CellValue::Bytes(_) => row
-                .try_get::<Vec<u8>, _>(name)
-                .map(|value| CellValue::Bytes(value.into_boxed_slice())),
-        }
-        .map_err(|_| Self::unsupported_column(name))?;
-
-        Ok(MetaKey {
-            partition,
-            clustering: Box::new([Cell {
-                column: clustering.column.clone(),
-                value,
-            }]),
-        })
-    }
-
-    fn sql_type(kind: CellType) -> &'static str {
-        match kind {
-            CellType::Bool => "BOOLEAN",
-            CellType::Number => "INTEGER",
-            CellType::Bytes => "BLOB",
-        }
-    }
-
-    fn unsupported_column(name: &str) -> QueryError {
-        QueryError::Backend(format!("unsupported sqlite column `{name}`"))
     }
 }
 
@@ -268,43 +105,37 @@ impl MetaStore for SqliteMetaStore {
             ));
         }
 
+        let key_columns = definition
+            .partition_key
+            .iter()
+            .chain(definition.clustering_key);
+        let all_columns = key_columns.clone().chain(definition.columns);
+        let key_count = definition.partition_key.len() + definition.clustering_key.len();
         let mut columns = Vec::new();
-
-        for column in Self::definition_columns(definition) {
+        for column in all_columns.clone() {
             if columns.contains(&column.name) {
                 return Err(QueryError::InvalidRequest(
                     "metadata schema has duplicate columns",
                 ));
             }
-
             columns.push(column.name);
         }
 
-        let definitions = Self::definition_columns(definition)
-            .map(|column| {
-                format!(
-                    "{} {} NOT NULL",
-                    quote(column.name),
-                    Self::sql_type(column.kind)
-                )
-            })
-            .collect::<Vec<_>>();
-        let key_count = definition.partition_key.len() + definition.clustering_key.len();
-
         let mut sql = format!("CREATE TABLE IF NOT EXISTS {} (", quote(table.as_str()));
-
+        let definitions = all_columns
+            .clone()
+            .map(|column| format!("{} {} NOT NULL", quote(column.name), sql_type(column.kind)))
+            .collect::<Vec<_>>();
         sql.push_str(&definitions.join(", "));
         sql.push_str(", PRIMARY KEY (");
         sql.push_str(
-            &Self::definition_columns(definition)
-                .take(key_count)
+            &key_columns
                 .map(|column| quote(column.name))
                 .collect::<Vec<_>>()
                 .join(", "),
         );
         sql.push(')');
         sql.push(')');
-
         if key_count > 1 {
             sql.push_str(" WITHOUT ROWID");
         }
@@ -321,41 +152,39 @@ impl MetaStore for SqliteMetaStore {
         .fetch_all(&self.pool)
         .await
         .map_err(error("read table schema"))?;
-
-        if actual.len() != key_count + definition.columns.len()
-            || actual
-                .iter()
-                .zip(Self::definition_columns(definition))
-                .enumerate()
-                .any(|(index, (row, column))| {
-                    let name = row.try_get::<String, _>("name").ok();
-                    let kind = row.try_get::<String, _>("type").ok();
-                    let not_null = row.try_get::<i64, _>("not_null").ok();
-                    let primary_key = row.try_get::<i64, _>("pk").ok();
-                    let expected_primary_key = if index < key_count {
+        let expected = all_columns
+            .enumerate()
+            .map(|(index, column)| {
+                (
+                    column.name,
+                    sql_type(column.kind),
+                    1_i64,
+                    if index < key_count {
                         (index + 1) as i64
                     } else {
                         0
-                    };
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
 
-                    name.as_deref() != Some(column.name)
-                        || !(kind.as_deref() == Some(Self::sql_type(column.kind))
-                            || (column.kind == CellType::Bool
-                                && kind.as_deref() == Some("INTEGER")))
-                        || not_null != Some(1)
-                        || primary_key != Some(expected_primary_key)
-                })
+        if actual.len() != expected.len()
+            || actual.iter().zip(expected).any(|(row, expected)| {
+                let name = row.try_get::<String, _>("name").ok();
+                let kind = row.try_get::<String, _>("type").ok();
+                let not_null = row.try_get::<i64, _>("not_null").ok();
+                let primary_key = row.try_get::<i64, _>("pk").ok();
+                name.as_deref() != Some(expected.0)
+                    || kind.as_deref() != Some(expected.1)
+                    || not_null != Some(expected.2)
+                    || primary_key != Some(expected.3)
+            })
         {
             return Err(QueryError::Backend(format!(
                 "sqlite schema mismatch for table `{}`",
                 table.as_str()
             )));
         }
-
-        self.definitions
-            .write()
-            .expect("metadata definitions lock is not poisoned")
-            .insert(table, definition);
 
         Ok(())
     }
@@ -366,94 +195,82 @@ impl MetaStore for SqliteMetaStore {
             table = table.as_str(),
             "metadata get"
         );
-
         if key.partition.is_empty() {
             return Err(QueryError::InvalidRequest("missing partition key"));
         }
 
-        let where_clause = Self::key_columns(&key);
-
         let sql = format!(
             "SELECT * FROM {} WHERE {} LIMIT 1",
             quote(table.as_str()),
-            Self::equality_predicate(where_clause.clone()),
+            key_columns(&key)
+                .map(|column| format!("{} = ?", quote(&column.column)))
+                .collect::<Vec<_>>()
+                .join(" AND "),
         );
-
-        let query = Self::bind_values(
-            sqlx::query(sqlx::AssertSqlSafe(sql)),
-            where_clause.map(|column| &column.value),
-        )?;
-
-        let row = query
+        let row = key_columns(&key)
+            .map(|column| &column.value)
+            .try_fold(sqlx::query(sqlx::AssertSqlSafe(sql)), bind)?
             .fetch_optional(&self.pool)
             .await
             .map_err(error("get"))?;
-
-        row.map(|row| self.decode_row(table, row, key)).transpose()
+        row.map(|row| decode_row(row, key)).transpose()
     }
 
     async fn get_many(
         &self,
         table: MetaTableId,
-        keys: Box<[MetaKey]>,
+        partition: Cell,
+        clustering_column: ColumnDef,
+        clustering_values: Box<[CellValue]>,
     ) -> QueryResult<Box<[MetaRow]>> {
         tracing::debug!(
             target = "query_store::meta",
             table = table.as_str(),
-            keys = keys.len(),
+            keys = clustering_values.len(),
             "metadata get_many"
         );
-
-        MetaKey::validate_batch_layout(&keys)?;
-        let Some(first) = keys.first() else {
+        if clustering_values.is_empty() {
             return Ok(Box::new([]));
-        };
-
-        let compatible = first.partition.len() == 1
-            && first.clustering.len() == 1
-            && keys.iter().all(|key| key.partition == first.partition);
-
-        if !compatible || keys.len() >= self.max_variable_number().await? {
-            let mut rows = Vec::with_capacity(keys.len());
-            for key in keys {
-                if let Some(row) = self.get(table, key).await? {
-                    rows.push(row);
-                }
-            }
-            return Ok(rows.into_boxed_slice());
         }
-
-        let clustering = &first.clustering[0];
-
-        let clustering_placeholders = Self::placeholders(keys.len());
-
-        let sql = format!(
-            "SELECT * FROM {} WHERE {} = ? AND {} IN ({})",
-            quote(table.as_str()),
-            quote(&first.partition[0].column),
-            quote(&clustering.column),
-            clustering_placeholders
-        );
-
-        let query = Self::bind_values(
-            sqlx::query(sqlx::AssertSqlSafe(sql)),
-            first
-                .partition
-                .iter()
-                .map(|column| &column.value)
-                .chain(keys.iter().map(|key| &key.clustering[0].value)),
-        )?;
-
-        query
-            .fetch_all(&self.pool)
-            .await
-            .map_err(error("batch get"))?
-            .into_iter()
-            .map(|row| {
-                let key = Self::row_key(&row, first.partition.clone(), clustering)?;
-                self.decode_row(table, row, key)
-            })
-            .collect()
+        let max_variable_number = self.max_variable_number().await?;
+        if max_variable_number < 2 {
+            return Err(QueryError::InvalidRequest(
+                "metadata batch key must fit within SQLite's variable limit",
+            ));
+        }
+        let keys_per_query = max_variable_number - 1;
+        let mut result = Vec::with_capacity(clustering_values.len());
+        for values in clustering_values.chunks(keys_per_query) {
+            let placeholders = std::iter::repeat_n("?", values.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT * FROM {} WHERE {} = ? AND {} IN ({})",
+                quote(table.as_str()),
+                quote(&partition.column),
+                quote(clustering_column.name),
+                placeholders
+            );
+            let query = std::iter::once(&partition.value)
+                .chain(values)
+                .try_fold(sqlx::query(sqlx::AssertSqlSafe(sql)), bind)?;
+            for row in query
+                .fetch_all(&self.pool)
+                .await
+                .map_err(error("batch get"))?
+            {
+                let value = column_value(&row, clustering_column.name, clustering_column.kind)?;
+                let key = MetaKey {
+                    partition: Box::new([partition.clone()]),
+                    clustering: Box::new([Cell {
+                        column: clustering_column.name.into(),
+                        value,
+                    }]),
+                };
+                result.push(decode_row(row, key)?);
+            }
+        }
+        Ok(result.into_boxed_slice())
     }
 
     async fn get_range(
@@ -472,49 +289,47 @@ impl MetaStore for SqliteMetaStore {
         let clustering = start
             .first()
             .ok_or(QueryError::InvalidRequest("missing range start"))?;
-
         let end_clustering = end
             .first()
             .ok_or(QueryError::InvalidRequest("missing range end"))?;
-
-        let predicates = format!(
-            "{} AND {} BETWEEN ? AND ?",
-            Self::equality_predicate(partition.iter()),
-            quote(&clustering.column),
-        );
-
+        let mut predicates = partition
+            .iter()
+            .map(|column| format!("{} = ?", quote(&column.column)))
+            .collect::<Vec<_>>();
+        predicates.push(format!("{} BETWEEN ? AND ?", quote(&clustering.column)));
         let order = match order {
             MetaScanOrder::Ascending => "ASC",
             MetaScanOrder::Descending => "DESC",
         };
-
         let mut sql = format!(
             "SELECT * FROM {} WHERE {} ORDER BY {} {order}",
             quote(table.as_str()),
-            predicates,
+            predicates.join(" AND "),
             quote(&clustering.column)
         );
-
         if let Some(limit) = limit {
             sql.push_str(&format!(" LIMIT {limit}"));
         }
-
-        let query = Self::bind_values(
-            sqlx::query(sqlx::AssertSqlSafe(sql)),
-            partition
-                .iter()
-                .map(|column| &column.value)
-                .chain([&clustering.value, &end_clustering.value]),
-        )?;
-
-        query
+        partition
+            .iter()
+            .map(|column| &column.value)
+            .chain([&clustering.value, &end_clustering.value])
+            .try_fold(sqlx::query(sqlx::AssertSqlSafe(sql)), bind)?
             .fetch_all(&self.pool)
             .await
             .map_err(error("range query"))?
             .into_iter()
             .map(|row| {
-                let key = Self::row_key(&row, partition.clone(), clustering)?;
-                self.decode_row(table, row, key)
+                let clustering_value =
+                    column_value(&row, &clustering.column, CellType::from(&clustering.value))?;
+                let key = MetaKey {
+                    partition: partition.clone(),
+                    clustering: Box::new([Cell {
+                        column: clustering.column.clone(),
+                        value: clustering_value,
+                    }]),
+                };
+                decode_row(row, key)
             })
             .collect()
     }
@@ -523,102 +338,191 @@ impl MetaStore for SqliteMetaStore {
         &self,
         table: MetaTableId,
         partition: RowCells,
-        clustering: RowCells,
+        clustering_bound: Cell,
     ) -> QueryResult<Option<MetaRow>> {
         if partition.is_empty() {
             return Err(QueryError::InvalidRequest("missing partition key"));
         }
 
-        let [clustering] = clustering.as_ref() else {
-            return Err(QueryError::InvalidRequest(
-                "metadata seek requires exactly one clustering column",
-            ));
-        };
-
-        let predicates = format!(
-            "{} AND {} <= ?",
-            Self::equality_predicate(partition.iter()),
-            quote(&clustering.column),
-        );
-
+        let predicates = partition
+            .iter()
+            .map(|column| format!("{} = ?", quote(&column.column)))
+            .chain(std::iter::once(format!(
+                "{} <= ?",
+                quote(&clustering_bound.column)
+            )))
+            .collect::<Vec<_>>();
         let sql = format!(
             "SELECT * FROM {} WHERE {} ORDER BY {} DESC LIMIT 1",
             quote(table.as_str()),
-            predicates,
-            quote(&clustering.column),
+            predicates.join(" AND "),
+            quote(&clustering_bound.column),
         );
-
-        let query = Self::bind_values(
-            sqlx::query(sqlx::AssertSqlSafe(sql)),
-            partition
-                .iter()
-                .map(|column| &column.value)
-                .chain(std::iter::once(&clustering.value)),
-        )?;
-
+        let query = partition
+            .iter()
+            .map(|column| &column.value)
+            .chain([&clustering_bound.value])
+            .try_fold(sqlx::query(sqlx::AssertSqlSafe(sql)), bind)?;
         query
             .fetch_optional(&self.pool)
             .await
             .map_err(error("seek"))?
             .map(|row| {
-                let key = Self::row_key(&row, partition, clustering)?;
-                self.decode_row(table, row, key)
+                let clustering_value = column_value(
+                    &row,
+                    &clustering_bound.column,
+                    CellType::from(&clustering_bound.value),
+                )?;
+                let key = MetaKey {
+                    partition,
+                    clustering: Box::new([Cell {
+                        column: clustering_bound.column,
+                        value: clustering_value,
+                    }]),
+                };
+                decode_row(row, key)
             })
             .transpose()
     }
 
     async fn put(&self, table: MetaTableId, row: MetaRow) -> QueryResult<()> {
-        let columns = Self::row_columns(&row);
-        let sql = Self::insert_sql(table, columns.clone(), 1);
-        let query = Self::bind_values(
-            sqlx::query(sqlx::AssertSqlSafe(sql)),
-            columns.map(|column| &column.value),
-        )?;
-
-        query.execute(&self.pool).await.map_err(error("put"))?;
-
+        let names = row_columns(&row)
+            .map(|column| quote(&column.column))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let placeholders = std::iter::repeat_n("?", row_columns(&row).count())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "INSERT OR REPLACE INTO {} ({names}) VALUES ({placeholders})",
+            quote(table.as_str()),
+        );
+        row_columns(&row)
+            .map(|column| &column.value)
+            .try_fold(sqlx::query(sqlx::AssertSqlSafe(sql)), bind)?
+            .execute(&self.pool)
+            .await
+            .map_err(error("put"))?;
         Ok(())
     }
 
     async fn put_batch(&self, table: MetaTableId, rows: Box<[MetaRow]>) -> QueryResult<()> {
         MetaRow::validate_batch_layout(&rows)?;
+        let rows = rows.into_vec();
         let Some(first) = rows.first() else {
             return Ok(());
         };
-
-        let columns = Self::row_columns(first);
-        let column_count = columns.clone().count();
+        let column_count = row_columns(first).count();
         let max_variable_number = self.max_variable_number().await?;
         if column_count == 0 || column_count > max_variable_number {
             return Err(QueryError::InvalidRequest(
                 "metadata batch row must fit within SQLite's variable limit",
             ));
         }
-
+        let rows_per_query = max_variable_number / column_count;
+        let names = row_columns(first)
+            .map(|column| quote(&column.column))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let row_placeholders = format!(
+            "({})",
+            std::iter::repeat_n("?", column_count)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         let mut transaction = self.pool.begin().await.map_err(error("begin"))?;
-        for chunk in rows.chunks(max_variable_number / column_count) {
-            let sql = Self::insert_sql(table, columns.clone(), chunk.len());
-            let query = Self::bind_values(
-                sqlx::query(sqlx::AssertSqlSafe(sql)),
-                chunk
-                    .iter()
-                    .flat_map(|row| Self::row_columns(row).map(|column| &column.value)),
-            )?;
 
-            query
+        for chunk in rows.chunks(rows_per_query) {
+            let sql = format!(
+                "INSERT OR REPLACE INTO {} ({names}) VALUES {}",
+                quote(table.as_str()),
+                std::iter::repeat_n(row_placeholders.as_str(), chunk.len())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            chunk
+                .iter()
+                .flat_map(row_columns)
+                .map(|column| &column.value)
+                .try_fold(sqlx::query(sqlx::AssertSqlSafe(sql)), bind)?
                 .execute(&mut *transaction)
                 .await
                 .map_err(error("batch put"))?;
         }
-
         transaction.commit().await.map_err(error("commit"))?;
-
         Ok(())
     }
 }
 
+fn key_columns(key: &MetaKey) -> impl Iterator<Item = &Cell> {
+    key.partition.iter().chain(key.clustering.iter())
+}
+
+fn row_columns(row: &MetaRow) -> impl Iterator<Item = &Cell> {
+    key_columns(&row.key).chain(row.columns.iter())
+}
+
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn sql_type(kind: CellType) -> &'static str {
+    match kind {
+        CellType::Number => "INTEGER",
+        CellType::Bytes => "BLOB",
+    }
+}
+
+fn bind<'q>(
+    query: sqlx::query::Query<'q, Sqlite, SqliteArguments>,
+    value: &CellValue,
+) -> QueryResult<sqlx::query::Query<'q, Sqlite, SqliteArguments>> {
+    Ok(match value {
+        CellValue::Number(value) => query.bind(value.parse::<i64>().map_err(|_| {
+            QueryError::InvalidRequest("SQLite numbers must be signed 64-bit integers")
+        })?),
+        CellValue::Bytes(value) => query.bind(value.as_ref()),
+    })
+}
+
+fn column_value(
+    row: &sqlx::sqlite::SqliteRow,
+    name: &str,
+    kind: CellType,
+) -> QueryResult<CellValue> {
+    match kind {
+        CellType::Number => row
+            .try_get::<i64, _>(name)
+            .map(|value| CellValue::Number(value.to_string())),
+        CellType::Bytes => row
+            .try_get::<Vec<u8>, _>(name)
+            .map(|value| CellValue::Bytes(value.into_boxed_slice())),
+    }
+    .map_err(|_| QueryError::Backend(format!("unsupported sqlite column `{name}`")))
+}
+
+fn decode_row(row: sqlx::sqlite::SqliteRow, key: MetaKey) -> QueryResult<MetaRow> {
+    let mut columns = Vec::new();
+    for name in row.columns().iter().map(|column| column.name()) {
+        if key_columns(&key).any(|column| column.column == name) {
+            continue;
+        }
+        let value = if let Ok(value) = row.try_get::<i64, _>(name) {
+            CellValue::Number(value.to_string())
+        } else if let Ok(value) = row.try_get::<Vec<u8>, _>(name) {
+            CellValue::Bytes(value.into_boxed_slice())
+        } else {
+            return Err(QueryError::Backend(format!(
+                "unsupported sqlite column `{name}`"
+            )));
+        };
+
+        columns.push(Cell::new(name.to_string(), value));
+    }
+    Ok(MetaRow {
+        key,
+        columns: columns.into_boxed_slice(),
+    })
 }
 
 fn error(operation: &'static str) -> impl Fn(sqlx::Error) -> QueryError {

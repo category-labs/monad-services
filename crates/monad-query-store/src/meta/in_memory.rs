@@ -20,7 +20,9 @@ use std::{
 
 use monad_query_types::{
     store::meta::{
-        column::RowCells, table::MetaTableId, MetaKey, MetaRow, MetaScanOrder, MetaStore,
+        column::{Cell, CellValue, ColumnDef, RowCells},
+        table::MetaTableId,
+        MetaKey, MetaRow, MetaScanOrder, MetaStore,
     },
     QueryResult,
 };
@@ -40,6 +42,28 @@ impl MetaStore for InMemoryMetaStore {
             .expect("metadata lock is not poisoned")
             .get(&(table, key))
             .cloned())
+    }
+
+    async fn get_many(
+        &self,
+        table: MetaTableId,
+        partition: Cell,
+        clustering_column: ColumnDef,
+        clustering_values: Box<[CellValue]>,
+    ) -> QueryResult<Box<[MetaRow]>> {
+        let rows = self.rows.read().expect("metadata lock is not poisoned");
+        Ok(IntoIterator::into_iter(clustering_values)
+            .filter_map(|value| {
+                let key = MetaKey {
+                    partition: Box::new([partition.clone()]),
+                    clustering: Box::new([Cell {
+                        column: clustering_column.name.into(),
+                        value,
+                    }]),
+                };
+                rows.get(&(table, key)).cloned()
+            })
+            .collect())
     }
 
     async fn get_range(
@@ -79,7 +103,7 @@ impl MetaStore for InMemoryMetaStore {
         &self,
         table: MetaTableId,
         partition: RowCells,
-        clustering: RowCells,
+        clustering_bound: Cell,
     ) -> QueryResult<Option<MetaRow>> {
         let start = MetaKey {
             partition: partition.clone(),
@@ -88,7 +112,7 @@ impl MetaStore for InMemoryMetaStore {
 
         let end = MetaKey {
             partition,
-            clustering,
+            clustering: Box::new([clustering_bound]),
         };
 
         Ok(self

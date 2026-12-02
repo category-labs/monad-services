@@ -20,7 +20,6 @@ use strum::EnumDiscriminants;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, EnumDiscriminants)]
 #[strum_discriminants(name(CellType))]
 pub enum CellValue {
-    Bool(bool),
     // TODO(andr-dev): Expand column support to specific integer types
     Number(String),
     Bytes(Box<[u8]>),
@@ -37,18 +36,14 @@ impl Ord for CellValue {
         use std::cmp::Ordering;
 
         match (self, other) {
-            (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
             (Self::Number(a), Self::Number(b)) => a
                 .parse::<i128>()
                 .ok()
                 .zip(b.parse::<i128>().ok())
                 .map_or_else(|| a.cmp(b), |(a, b)| a.cmp(&b)),
             (Self::Bytes(a), Self::Bytes(b)) => a.cmp(b),
-
-            (Self::Bool(_), _) => Ordering::Less,
-            (Self::Number(_), Self::Bool(_)) => Ordering::Greater,
             (Self::Number(_), Self::Bytes(_)) => Ordering::Less,
-            (Self::Bytes(_), _) => Ordering::Greater,
+            (Self::Bytes(_), Self::Number(_)) => Ordering::Greater,
         }
     }
 }
@@ -64,13 +59,6 @@ impl Cell {
         Self {
             column: Cow::Owned(name),
             value,
-        }
-    }
-
-    pub fn new_bool(name: &'static str, value: bool) -> Self {
-        Self {
-            column: Cow::Borrowed(name),
-            value: CellValue::Bool(value),
         }
     }
 
@@ -98,13 +86,6 @@ pub struct ColumnDef {
 }
 
 impl ColumnDef {
-    pub const fn new_bool(name: &'static str) -> Self {
-        Self {
-            name,
-            kind: CellType::Bool,
-        }
-    }
-
     pub const fn new_number(name: &'static str) -> Self {
         Self {
             name,

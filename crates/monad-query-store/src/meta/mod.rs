@@ -15,7 +15,7 @@
 
 use monad_query_types::{
     store::meta::{
-        column::RowCells,
+        column::{Cell, CellValue, ColumnDef, RowCells},
         table::{MetaTableDef, MetaTableId},
         MetaKey, MetaRow, MetaScanOrder, MetaStore,
     },
@@ -59,9 +59,11 @@ impl MetaStore for MetaStoreBackend {
     async fn get_many(
         &self,
         table: MetaTableId,
-        keys: Box<[MetaKey]>,
+        partition: Cell,
+        clustering_column: ColumnDef,
+        clustering_values: Box<[CellValue]>,
     ) -> QueryResult<Box<[MetaRow]>> {
-        with_meta_backend!(self, backend => backend.get_many(table, keys).await)
+        with_meta_backend!(self, backend => backend.get_many(table, partition, clustering_column, clustering_values).await)
     }
 
     async fn get_range(
@@ -73,22 +75,16 @@ impl MetaStore for MetaStoreBackend {
         order: MetaScanOrder,
         limit: Option<usize>,
     ) -> QueryResult<Vec<MetaRow>> {
-        with_meta_backend!(self, backend => {
-            backend
-                .get_range(table, partition, start, end, order, limit)
-                .await
-        })
+        with_meta_backend!(self, backend => backend.get_range(table, partition, start, end, order, limit).await)
     }
 
     async fn seek_le(
         &self,
         table: MetaTableId,
         partition: RowCells,
-        clustering: RowCells,
+        clustering_bound: Cell,
     ) -> QueryResult<Option<MetaRow>> {
-        with_meta_backend!(self, backend => {
-            backend.seek_le(table, partition, clustering).await
-        })
+        with_meta_backend!(self, backend => backend.seek_le(table, partition, clustering_bound).await)
     }
 
     async fn put(&self, table: MetaTableId, row: MetaRow) -> QueryResult<()> {
