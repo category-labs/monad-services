@@ -135,6 +135,7 @@ where
             .transpose()
     }
 
+    // TODO(andr-dev): Embed partition and cluster keys into traits
     pub async fn get_many(&self, keys: &[TS::Key]) -> QueryResult<Box<[Option<TS::Value>]>> {
         debug!(
             target = "query_store::meta",
@@ -153,7 +154,36 @@ where
             })
             .collect::<QueryResult<Box<[_]>>>()?;
 
-        let rows = self.store.get_many(TS::TABLE, physical_keys).await?;
+        let Some(first) = physical_keys.first() else {
+            return Ok(Box::new([]));
+        };
+        let ([partition], [clustering_column]) =
+            (first.partition.as_ref(), TS::DEFINITION.clustering_key)
+        else {
+            return Err(QueryError::InvalidRequest(
+                "metadata batch requires one partition column and one clustering column",
+            ));
+        };
+        let clustering_values = physical_keys
+            .iter()
+            .map(|key| {
+                if key.partition != first.partition {
+                    return Err(QueryError::InvalidRequest(
+                        "metadata batch keys must share one partition",
+                    ));
+                }
+                Ok(key.clustering[0].value.clone())
+            })
+            .collect::<QueryResult<Box<[_]>>>()?;
+        let rows = self
+            .store
+            .get_many(
+                TS::TABLE,
+                partition.clone(),
+                *clustering_column,
+                clustering_values,
+            )
+            .await?;
 
         let values = rows
             .into_vec()
@@ -161,14 +191,9 @@ where
             .map(|row| (row.key, row.columns))
             .collect::<HashMap<_, _>>();
 
-        keys.iter()
-            .map(|key| {
-                values
-                    .get(&TS::key(key))
-                    .cloned()
-                    .map(TS::decode)
-                    .transpose()
-            })
+        physical_keys
+            .iter()
+            .map(|key| values.get(key).cloned().map(TS::decode).transpose())
             .collect()
     }
 
@@ -229,9 +254,12 @@ where
         let key = TS::key(key);
 
         TS::DEFINITION.validate_key(&key)?;
+        let [clustering_bound] = *Box::<[Cell; 1]>::try_from(key.clustering).map_err(|_| {
+            QueryError::InvalidRequest("metadata seek requires exactly one clustering column")
+        })?;
 
         self.store
-            .seek_le(TS::TABLE, key.partition, key.clustering)
+            .seek_le(TS::TABLE, key.partition, clustering_bound)
             .await?
             .map(|row| Ok((TS::decode_key(row.key)?, TS::decode(row.columns)?)))
             .transpose()

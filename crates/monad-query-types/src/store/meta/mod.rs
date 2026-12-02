@@ -15,8 +15,10 @@
 
 use std::future::Future;
 
+use itertools::Itertools;
+
 use self::{
-    column::RowCells,
+    column::{Cell, CellValue, ColumnDef, RowCells},
     table::{MetaTableDef, MetaTableId},
 };
 use crate::{QueryError, QueryResult};
@@ -30,25 +32,6 @@ pub struct MetaKey {
     pub clustering: RowCells,
 }
 
-impl MetaKey {
-    pub fn validate_batch_layout(keys: &[Self]) -> QueryResult<()> {
-        if keys
-            .windows(2)
-            .any(|pair| !pair[0].has_same_columns(&pair[1]))
-        {
-            return Err(QueryError::InvalidRequest(
-                "metadata batch keys must have identical ordered columns",
-            ));
-        }
-        Ok(())
-    }
-
-    fn has_same_columns(&self, other: &Self) -> bool {
-        same_columns(&self.partition, &other.partition)
-            && same_columns(&self.clustering, &other.clustering)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetaRow {
     pub key: MetaKey,
@@ -57,10 +40,30 @@ pub struct MetaRow {
 
 impl MetaRow {
     pub fn validate_batch_layout(rows: &[Self]) -> QueryResult<()> {
-        if rows.windows(2).any(|pair| {
-            !pair[0].key.has_same_columns(&pair[1].key)
-                || !same_columns(&pair[0].columns, &pair[1].columns)
-        }) {
+        if rows.iter().tuple_windows().any(
+            |(
+                MetaRow {
+                    key:
+                        MetaKey {
+                            partition: left_partition,
+                            clustering: left_clustering,
+                        },
+                    columns: left_columns,
+                },
+                MetaRow {
+                    key:
+                        MetaKey {
+                            partition: right_partition,
+                            clustering: right_clustering,
+                        },
+                    columns: right_columns,
+                },
+            )| {
+                !same_columns(left_partition, right_partition)
+                    || !same_columns(left_clustering, right_clustering)
+                    || !same_columns(left_columns, right_columns)
+            },
+        ) {
             return Err(QueryError::InvalidRequest(
                 "metadata batch rows must have identical ordered columns",
             ));
@@ -99,21 +102,10 @@ pub trait MetaStore: Send + Sync + 'static {
     fn get_many(
         &self,
         table: MetaTableId,
-        keys: Box<[MetaKey]>,
-    ) -> impl Future<Output = QueryResult<Box<[MetaRow]>>> + Send {
-        async move {
-            MetaKey::validate_batch_layout(&keys)?;
-            let mut rows = Vec::with_capacity(keys.len());
-
-            for key in keys {
-                if let Some(row) = self.get(table, key).await? {
-                    rows.push(row);
-                }
-            }
-
-            Ok(rows.into_boxed_slice())
-        }
-    }
+        partition: Cell,
+        clustering_column: ColumnDef,
+        clustering_values: Box<[CellValue]>,
+    ) -> impl Future<Output = QueryResult<Box<[MetaRow]>>> + Send;
 
     fn get_range(
         &self,
@@ -133,12 +125,10 @@ pub trait MetaStore: Send + Sync + 'static {
 
     fn seek_le(
         &self,
-        _table: MetaTableId,
-        _partition: RowCells,
-        _clustering: RowCells,
-    ) -> impl Future<Output = QueryResult<Option<MetaRow>>> + Send {
-        async { Err(QueryError::Backend("metadata seek is not supported".into())) }
-    }
+        table: MetaTableId,
+        partition: RowCells,
+        clustering_bound: Cell,
+    ) -> impl Future<Output = QueryResult<Option<MetaRow>>> + Send;
 
     fn put(&self, table: MetaTableId, row: MetaRow)
         -> impl Future<Output = QueryResult<()>> + Send;
