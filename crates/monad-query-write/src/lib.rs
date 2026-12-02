@@ -17,10 +17,10 @@ use std::time::Instant;
 
 use alloy_primitives::B256;
 use monad_query_schema::{
-    family::FamilyMetadata,
+    family::{Family, FamilyMetadata},
     tables::{
         bitmap::BitmapTables,
-        metadata::{block_hash::MetadataBlockHashKey, MetadataTables},
+        metadata::{block_hash::MetadataBlockHashKey, family::MetadataFamilyKey, MetadataTables},
         payload::PayloadTables,
         state::index::{StateIndex, StateIndexKey},
         QueryTables,
@@ -199,6 +199,99 @@ where
         self.state.indexed_start = Some(block_number);
         self.state.next_block_id = block_number;
         Ok(())
+    }
+
+    /// The next block the committed cursor expects, excluding any un-flushed
+    /// pending blocks. Unlike `next_block_number`, this reflects only durable
+    /// state, so it is the right anchor when computing a rewind target.
+    pub fn committed_next_block(&self) -> u64 {
+        self.state.next_block_id
+    }
+
+    /// Rewind the committed cursor to the start of `block` and discard pending
+    /// blocks, so the driver can re-index forward from a known-durable
+    /// boundary. Used to repair a cursor that is ahead of durable payload: a
+    /// restart can read a cursor whose matching payload/location writes were not
+    /// yet durable (Scylla's commitlog is periodic), leaving the cursor ahead of
+    /// the data it points at. Rewinding to an earlier boundary and replaying is
+    /// lossless because re-indexing is idempotent (metadata overwrites, blob
+    /// append truncates-then-rewrites, locations are rewritten, bitmaps merge)
+    /// and the block source is the complete ground truth.
+    ///
+    /// No extra checkpoint state is needed: the per-block `family` table records
+    /// the first primary id of every family at each block boundary, so the
+    /// cumulative tx/log/trace cursors at the start of `block` are recoverable
+    /// directly from durable metadata (which is flushed before payload).
+    ///
+    /// Returns the effective rewind block, which may be clamped up to
+    /// `indexed_start`.
+    pub async fn rewind_to(&mut self, block: u64) -> QueryResult<u64> {
+        let indexed_start = self.state.indexed_start.ok_or(QueryError::InvalidBlock(
+            "cannot rewind before indexing has started",
+        ))?;
+        let block = block.max(indexed_start);
+
+        let mut family_first_id = [0u64; 3];
+        for (slot, family) in family_first_id
+            .iter_mut()
+            .zip([Family::Transaction, Family::Log, Family::Trace])
+        {
+            *slot = self
+                .tables
+                .metadata
+                .family
+                .get(&MetadataFamilyKey {
+                    family,
+                    block_height: block,
+                })
+                .await?
+                .map(|range| range.first_primary_id.as_u64())
+                .ok_or(QueryError::MissingData(
+                    "rewind target block is missing family metadata",
+                ))?;
+        }
+        let [next_tx_id, next_log_id, next_trace_id] = family_first_id;
+
+        // At `indexed_start` there is no indexed predecessor, so there is no
+        // parent hash to chain the first replayed block against. Mirror
+        // `start_at` and leave `last_block_hash` unset (append skips the parent
+        // check for it) rather than reading a `block_hash` row that was never
+        // written for the block before the indexed range.
+        let last_block_hash = if block == indexed_start {
+            None
+        } else {
+            Some(
+                self.tables
+                    .metadata
+                    .block_hash
+                    .get(&MetadataBlockHashKey {
+                        block_height: block - 1,
+                    })
+                    .await?
+                    .ok_or(QueryError::MissingData(
+                        "rewind target predecessor is missing block hash",
+                    ))?
+                    .0,
+            )
+        };
+
+        let state = StateIndex {
+            indexed_start: Some(indexed_start),
+            next_block_id: block,
+            next_tx_id,
+            next_log_id,
+            next_trace_id,
+        };
+
+        // Persist the rewound cursor before touching in-memory state: it now sits
+        // behind durable data, so a crash before the first replay flush just
+        // resumes an idempotent re-index rather than re-exposing the ahead-of-
+        // payload cursor we are repairing.
+        self.tables.state.index.put(&StateIndexKey, &state).await?;
+        self.pending.clear();
+        self.last_block_hash = last_block_hash;
+        self.state = state;
+        Ok(block)
     }
 
     pub fn append(&mut self, block: EvmBlock) -> QueryResult<()> {

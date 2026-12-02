@@ -28,12 +28,31 @@ use monad_query_store::{blob::BlobStoreBackend, meta::MetaStoreBackend};
 use monad_query_types::{store::blob::table::CodecBlobTable, QueryError, QueryResult};
 use monad_query_write::{EvmBlock, EvmTx, QueryWriter};
 use tokio::time::{sleep, Duration};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 pub(super) use self::cli::MonadQueryCliIndexArgs;
 use crate::shared::{self, config::MonadQueryServiceConfig, with_async_runtime, with_tracing};
 
 mod cli;
+
+/// Upper bound on consecutive rewind+replay repairs before giving up. Each
+/// repair rewinds another flush interval, so the bound also caps how far back a
+/// single divergence can walk the cursor. Exceeding it means the durable data is
+/// inconsistent beyond what replay-from-source can heal, which is a fail-stop.
+const MAX_DIVERGE_REPAIRS: u64 = 8;
+
+/// Convert a flush error into a report. A `QueryError::Diverged` surfaces
+/// unwrapped so it reads cleanly in logs and as the top-level error; other
+/// errors get flush context. Detection does not depend on this: eyre's
+/// `downcast_ref` and `chain` both walk the cause chain, so the driver's
+/// divergence check and the exit(3) backstop find `Diverged` wrapped or bare.
+fn flush_error(error: QueryError) -> eyre::Report {
+    if matches!(error, QueryError::Diverged(_)) {
+        eyre::Report::new(error)
+    } else {
+        eyre::Report::new(error).wrap_err("flush query writer")
+    }
+}
 
 type Writer = QueryWriter<
     CodecBlobTable<BlobStoreBackend>,
@@ -85,6 +104,11 @@ async fn run_async(
     let mut next_block = writer
         .next_block_number()
         .map_err(|error| eyre::eyre!("read next index block: {error}"))?;
+    let mut diverge_repairs: u64 = 0;
+    // The tip where the current divergence episode began. Widening anchors on
+    // this fixed value rather than the live cursor (which `rewind_to` moves),
+    // so the walk-back is monotonic; cleared once we index past it.
+    let mut diverge_anchor: Option<u64> = None;
 
     loop {
         let Some(latest_block) = reader
@@ -97,7 +121,7 @@ async fn run_async(
         };
 
         if next_block <= latest_block {
-            next_block = index_range(
+            match index_range(
                 &reader,
                 &mut writer,
                 next_block,
@@ -106,11 +130,86 @@ async fn run_async(
                 fetch_batch_size,
                 flush_every_blocks,
             )
-            .await?;
-            info!(
-                indexed_through = next_block - 1,
-                latest_block, "indexed blocks"
-            );
+            .await
+            {
+                Ok(indexed_next) => {
+                    next_block = indexed_next;
+                    // Clear the divergence episode only once we've indexed past
+                    // where it began. A heal that "succeeds" but re-diverges
+                    // below the rewind target must keep widening, not reset the
+                    // margin to a single interval.
+                    if diverge_anchor.is_none_or(|anchor| next_block > anchor) {
+                        diverge_repairs = 0;
+                        diverge_anchor = None;
+                    }
+                    info!(
+                        indexed_through = next_block - 1,
+                        latest_block, "indexed blocks"
+                    );
+                }
+                // A restart can surface a cursor that is ahead of durable
+                // payload (Scylla's commitlog is periodic, so an acked cursor
+                // write can outlive the un-synced payload/location writes from
+                // the same flush). Rather than halt or silently drop the tip
+                // page, rewind to an earlier durable boundary and replay from
+                // the block source — idempotent, so it rewrites the missing
+                // payload, locations, and bitmap and restores consistency.
+                Err(error)
+                    if matches!(
+                        error.downcast_ref::<QueryError>(),
+                        Some(QueryError::Diverged(_))
+                    ) =>
+                {
+                    // Anchor widening on the tip where this episode began, not
+                    // the live cursor (which `rewind_to` pulls back each repair).
+                    let anchor =
+                        *diverge_anchor.get_or_insert_with(|| writer.committed_next_block());
+
+                    // Widen until the rewind lands on a boundary whose metadata
+                    // is durable and replay can proceed. One flush interval
+                    // covers the common single-flush lag; a longer outage may
+                    // leave several recent flushes — including the target's own
+                    // `family`/`block_hash` rows, which share the Scylla store —
+                    // un-durable, so a `MissingData` at the target means "go
+                    // further back", not "crash". Bounded by MAX_DIVERGE_REPAIRS.
+                    let effective = loop {
+                        diverge_repairs += 1;
+                        if diverge_repairs > MAX_DIVERGE_REPAIRS {
+                            return Err(error).wrap_err(
+                                "payload cursor still ahead of durable payload after repeated rewind+replay",
+                            );
+                        }
+                        let margin =
+                            (flush_every_blocks as u64).saturating_mul(diverge_repairs);
+                        let target = anchor.saturating_sub(margin);
+                        match writer.rewind_to(target).await {
+                            Ok(effective) => break effective,
+                            Err(QueryError::MissingData(_)) => {
+                                warn!(
+                                    anchor,
+                                    target,
+                                    attempt = diverge_repairs,
+                                    "rewind target metadata not yet durable; widening further"
+                                );
+                                continue;
+                            }
+                            Err(other) => {
+                                return Err(eyre::eyre!("rewind for divergence repair: {other}"));
+                            }
+                        }
+                    };
+                    warn!(
+                        anchor,
+                        target = effective,
+                        attempt = diverge_repairs,
+                        "payload cursor ahead of durable payload; rewound to durable boundary, replaying"
+                    );
+                    next_block = writer
+                        .next_block_number()
+                        .map_err(|error| eyre::eyre!("read next block after rewind: {error}"))?;
+                }
+                Err(error) => return Err(error),
+            }
         } else {
             sleep(Duration::from_millis(poll_ms)).await;
         }
@@ -167,20 +266,18 @@ async fn index_range(
             debug!(block_number, pending_blocks, "appended block");
             if pending_blocks >= flush_every_blocks {
                 info!(pending_blocks, "flushing indexed blocks");
-                writer
-                    .flush()
-                    .await
-                    .map_err(|error| eyre::eyre!("flush query writer: {error}"))?;
+                if let Err(error) = writer.flush().await {
+                    return Err(flush_error(error));
+                }
                 pending_blocks = 0;
             }
         }
     }
 
     if pending_blocks != 0 {
-        writer
-            .flush()
-            .await
-            .map_err(|error| eyre::eyre!("flush query writer: {error}"))?;
+        if let Err(error) = writer.flush().await {
+            return Err(flush_error(error));
+        }
     }
     Ok(next_block)
 }
@@ -459,4 +556,51 @@ fn compute_trace_addresses(depths: &[u32]) -> QueryResult<Vec<Vec<u32>>> {
             },
         )
         .map(|state| state.addresses)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The driver detects a divergence with `downcast_ref::<QueryError>()`.
+    // `flush_error` leaves a `Diverged` unwrapped; this pins that it is
+    // detectable. (A future refactor collapsing the `return Err(flush_error(..))`
+    // sites back to `.wrap_err(..)?` must keep `Diverged` reachable — it still
+    // would, since eyre walks the chain, but this guards the intent.)
+    #[test]
+    fn flush_error_exposes_diverged() {
+        let report = flush_error(QueryError::Diverged("x"));
+        assert!(matches!(
+            report.downcast_ref::<QueryError>(),
+            Some(QueryError::Diverged(_))
+        ));
+    }
+
+    // Mirrors `main.rs`: after MAX_DIVERGE_REPAIRS the driver returns the
+    // original `Diverged` wrapped with context. It must stay detectable both by
+    // a direct downcast (eyre walks the chain) and by an explicit chain scan.
+    #[test]
+    fn wrapped_diverged_still_detectable_by_backstop() {
+        let report = eyre::Report::new(QueryError::Diverged("z"))
+            .wrap_err("payload cursor still ahead of durable payload after repeated rewind+replay");
+        assert!(matches!(
+            report.downcast_ref::<QueryError>(),
+            Some(QueryError::Diverged(_))
+        ));
+        assert!(report
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<QueryError>(), Some(QueryError::Diverged(_)))));
+    }
+
+    // Non-Diverged flush errors get the "flush query writer" context (so logs
+    // show where it failed) while the underlying error stays reachable.
+    #[test]
+    fn flush_error_adds_context_to_other_errors() {
+        let report = flush_error(QueryError::Internal("y"));
+        assert!(report.to_string().contains("flush query writer"));
+        assert!(matches!(
+            report.downcast_ref::<QueryError>(),
+            Some(QueryError::Internal(_))
+        ));
+    }
 }
