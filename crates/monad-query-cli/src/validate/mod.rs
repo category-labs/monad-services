@@ -105,6 +105,7 @@ async fn run_validation(
 ) -> Result<()> {
     let config = MonadQueryServiceConfig::load(&config).await?;
     let tables = shared::open_tables(config.storage, true).await?;
+    tables.init().await.wrap_err("initialize query tables")?;
     let state = tables
         .state
         .index

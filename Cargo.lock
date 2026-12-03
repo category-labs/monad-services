@@ -5174,7 +5174,6 @@ name = "monad-query-types"
 version = "0.1.0"
 dependencies = [
  "alloy-rlp",
- "auto_impl",
  "bytes",
  "itertools 0.13.0",
  "num_enum",

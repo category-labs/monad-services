@@ -231,17 +231,25 @@ impl BlobStore for S3BlobStore {
         start: usize,
         end_exclusive: usize,
     ) -> QueryResult<Option<Bytes>> {
-        let range = Range {
-            start,
-            end: end_exclusive,
-        };
+        if start > end_exclusive {
+            return Err(QueryError::Decode("invalid blob range bounds"));
+        }
 
-        if range.is_empty() {
-            return Err(QueryError::Decode("invalid blob range"));
+        let object_key = self.inner.key_encoder.encode(table, key);
+        if start == end_exclusive {
+            let Some(length) = self.inner.get_object_length(&object_key).await? else {
+                return Ok(None);
+            };
+
+            if start as u64 > length {
+                return Err(QueryError::Decode("blob range exceeds blob length"));
+            }
+
+            return Ok(Some(Bytes::new()));
         }
 
         self.inner
-            .get_object_at(&self.inner.key_encoder.encode(table, key), Some(range))
+            .get_object_at(&object_key, Some(start..end_exclusive))
             .await
     }
 
@@ -321,6 +329,35 @@ impl S3BlobStoreInner {
             &self.clients[client_index],
             self.endpoint_urls.get(client_index).map(String::as_str),
         )
+    }
+
+    async fn get_object_length(&self, object_key: &str) -> QueryResult<Option<u64>> {
+        let (client, _) = self.client_for_object_key(object_key);
+        let response = match client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(object_key)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(e)
+                if e.raw_response()
+                    .is_some_and(|response| response.status().as_u16() == 404) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(backend_err("head_object", object_key, e)),
+        };
+        let length = response
+            .content_length()
+            .and_then(|length| u64::try_from(length).ok())
+            .ok_or_else(|| {
+                QueryError::Backend(format!(
+                    "s3 head_object {object_key}: missing or invalid content length"
+                ))
+            })?;
+        Ok(Some(length))
     }
 
     async fn get_object_at(
