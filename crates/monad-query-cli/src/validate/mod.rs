@@ -30,7 +30,7 @@ use monad_query_schema::{
     bitmap::{BitmapFilterKey, BitmapFilterValue},
     family::{
         BitmapIndexable, Family, FamilyMetadata, StoredBlockQueryItem, StoredLogQueryItem,
-        StoredTraceQueryItem, StoredTraceQueryItemWithAncestorStatus, StoredTxQueryItem,
+        StoredTraceQueryItem, StoredTxQueryItem,
     },
     tables::{
         bitmap::{
@@ -450,16 +450,12 @@ async fn validate_bitmap_membership(
             }
         }
         Family::Trace => {
-            let ids = items.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-            let mut traces = Vec::with_capacity(items.len());
-            for (_, item) in items {
-                traces.push(StoredTraceQueryItem::decode(&mut &item.bytes[..])?);
-            }
-            for (id, trace) in ids
-                .into_iter()
-                .zip(StoredTraceQueryItemWithAncestorStatus::from_traces(&traces).iter())
-            {
-                expected.push((id, trace.bitmap_filters()?));
+            for (id, item) in items {
+                let mut bytes = &item.bytes[..];
+                expected.push((
+                    id,
+                    StoredTraceQueryItem::decode(&mut bytes)?.bitmap_filters()?,
+                ));
             }
         }
     }
