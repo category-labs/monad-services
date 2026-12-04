@@ -15,6 +15,7 @@
 
 pub use monad_query_types::QueryResult;
 
+mod bitmap;
 mod config;
 mod payload;
 mod request;

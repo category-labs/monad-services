@@ -5141,9 +5141,11 @@ name = "monad-query-read"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "futures",
  "itertools 0.13.0",
  "monad-query-schema",
  "monad-query-types",
+ "pin-project-lite",
  "serde",
  "tracing",
 ]

@@ -8,6 +8,8 @@ monad-query-schema = { workspace = true }
 monad-query-types = { workspace = true }
 
 bytes = { workspace = true }
+futures = { workspace = true }
 itertools = { workspace = true }
+pin-project-lite = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 tracing = { workspace = true }
