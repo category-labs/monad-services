@@ -36,12 +36,12 @@ use monad_query_types::{
 };
 use roaring::RoaringBitmap;
 
-use crate::{AssignedBlock, QueryWriterFlushBatch};
+use crate::{AssignedBlock, FlushBatch};
 
 pub(crate) fn flush<'a, M, S>(
     table: &'a SchemaBlobTable<M, BitmapIndexKey, BitmapIndexValue>,
     stats: &'a MetaTable<S, BitmapPageStatsSchema>,
-    batch: &'a QueryWriterFlushBatch,
+    batch: &'a FlushBatch<'_>,
 ) -> LocalBoxFuture<'a, QueryResult<()>>
 where
     M: BlobTable,
@@ -59,8 +59,9 @@ where
                 Ok::<_, monad_query_types::QueryError>(pages)
             })?;
 
-        tracing::info!(pages = pages.len(), "bitmap updates accumulated");
-        let updates = futures::stream::iter(pages)
+        let page_count = pages.len();
+        tracing::info!(pages = page_count, "bitmap updates accumulated");
+        let (index_writes, mut stats_writes): (Vec<_>, Vec<_>) = futures::stream::iter(pages)
             .map(|(key, pending)| async move {
                 let BitmapIndexKey {
                     family,
@@ -73,6 +74,7 @@ where
                     Family::Log => first.logs.first_primary_id.as_u64(),
                     Family::Trace => first.traces.first_primary_id.as_u64(),
                 };
+
                 let mut bitmap = if committed <= page {
                     RoaringBitmap::new()
                 } else {
@@ -86,37 +88,34 @@ where
                     }
                     bitmap
                 };
+
                 bitmap |= pending;
-                let stats = (!bitmap.is_empty()).then(|| MetaTablePut {
+
+                let stats = MetaTablePut::<BitmapPageStatsSchema> {
                     key: BitmapPageStatsKey {
                         family,
                         filter: filter.value.clone(),
                         page,
                     },
                     value: bitmap.len() as u32,
-                });
-                Ok::<_, monad_query_types::QueryError>((
-                    BlobTablePutBatch {
-                        key,
-                        value: BitmapIndexValue {
-                            id_start: PrimaryId::new(page),
-                            id_end: PrimaryId::new(page + BitmapIndexValue::PAGE_SPAN),
-                            bitmap,
-                        },
+                };
+
+                let index = BlobTablePutBatch {
+                    key,
+                    value: BitmapIndexValue {
+                        id_start: PrimaryId::new(page),
+                        id_end: PrimaryId::new(page + BitmapIndexValue::PAGE_SPAN),
+                        bitmap,
                     },
-                    stats,
-                ))
+                };
+
+                Ok::<_, monad_query_types::QueryError>((index, stats))
             })
             .buffer_unordered(32)
             .try_collect::<Vec<_>>()
-            .await?;
-        let (index_writes, stats_writes): (Vec<_>, Vec<_>) = updates
+            .await?
             .into_iter()
-            .map(|(index, stats)| (index, stats.into_iter()))
             .unzip();
-        let index_count = index_writes.len();
-        let mut stats_writes: Vec<MetaTablePut<BitmapPageStatsSchema>> =
-            stats_writes.into_iter().flatten().collect();
         stats_writes.sort_unstable_by(|left, right| {
             left.key
                 .family
@@ -124,18 +123,17 @@ where
                 .then_with(|| left.key.filter.cmp(&right.key.filter))
                 .then_with(|| left.key.page.cmp(&right.key.page))
         });
-        let stats_count = stats_writes.len();
         let started = Instant::now();
         table.put_batch(index_writes.into_boxed_slice()).await?;
         tracing::info!(
-            rows = index_count,
+            rows = page_count,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "bitmap index flush complete"
         );
         let started = Instant::now();
         stats.put_batch(stats_writes.into_boxed_slice()).await?;
         tracing::info!(
-            rows = stats_count,
+            rows = page_count,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "bitmap stats flush complete"
         );
@@ -144,7 +142,7 @@ where
 }
 
 fn accumulate(
-    assigned: &AssignedBlock,
+    assigned: &AssignedBlock<'_>,
     pages: &mut HashMap<BitmapIndexKey, RoaringBitmap>,
 ) -> QueryResult<()> {
     for filter in assigned.block.header.bitmap_filters()? {
