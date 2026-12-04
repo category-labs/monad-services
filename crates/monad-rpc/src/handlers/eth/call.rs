@@ -427,15 +427,15 @@ pub async fn sender_gas_allowance<T: Triedb>(
 
     let balance = resolve_sender_balance(triedb_env, block_key, sender, state_overrides).await?;
 
-    if balance == U256::ZERO {
-        return Err(JsonRpcError::insufficient_funds());
-    }
-
     let gas_limit = balance
         .checked_sub(request.value.unwrap_or_default())
         .ok_or_else(JsonRpcError::insufficient_funds)?
         .checked_div(gas_price)
         .ok_or_else(|| JsonRpcError::internal_error("zero gas price".into()))?;
+
+    if gas_limit.is_zero() {
+        return Err(JsonRpcError::insufficient_funds());
+    }
 
     Ok(min(
         gas_limit.try_into().unwrap_or(header.gas_limit),
@@ -945,9 +945,7 @@ impl MonadCreateAccessListResult {
                         error: Some(message),
                     })
                 }
-                EthCallResult::OtherError => {
-                    Err(JsonRpcError::eth_call_error(error.message, error.data))
-                }
+                EthCallResult::OtherError => Err(error.into()),
                 EthCallResult::Success => Err(JsonRpcError::internal_error(
                     "unexpected successful eth_call failure".into(),
                 )),
@@ -1710,6 +1708,29 @@ mod tests {
             sender_gas_allowance(&mock_triedb, block_key, &header, &call_request, &overrides).await;
         let gas_limit = result.unwrap();
         assert_eq!(U256::from(gas_limit), balance_override / gas_price);
+
+        // balance covering value alone leaves zero gas allowance and is rejected
+        let call_request = CallRequest {
+            from: Some(Address::ZERO),
+            gas_price_details: GasPriceDetails::Legacy { gas_price },
+            value: Some(balance_override),
+            ..Default::default()
+        };
+        let result =
+            sender_gas_allowance(&mock_triedb, block_key, &header, &call_request, &overrides).await;
+        assert_eq!(result, Err(JsonRpcError::insufficient_funds()));
+
+        // balance below gas_price leaves zero gas allowance and is rejected
+        let call_request = CallRequest {
+            from: Some(Address::ZERO),
+            gas_price_details: GasPriceDetails::Legacy {
+                gas_price: balance_override + U256::from(1),
+            },
+            ..Default::default()
+        };
+        let result =
+            sender_gas_allowance(&mock_triedb, block_key, &header, &call_request, &overrides).await;
+        assert_eq!(result, Err(JsonRpcError::insufficient_funds()));
     }
 
     #[tokio::test]
