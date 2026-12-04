@@ -5191,7 +5191,6 @@ dependencies = [
  "alloy-primitives",
  "alloy-rlp",
  "futures",
- "itertools 0.13.0",
  "monad-query-schema",
  "monad-query-types",
  "roaring",

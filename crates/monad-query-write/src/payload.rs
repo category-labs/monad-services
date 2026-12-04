@@ -15,8 +15,8 @@
 
 use std::{collections::BTreeMap, time::Instant};
 
-use alloy_rlp::encode;
-use itertools::Itertools;
+use alloy_rlp::{encode, Encodable};
+use futures::future::LocalBoxFuture;
 use monad_query_schema::{
     family::Family,
     tables::{
@@ -42,170 +42,153 @@ use monad_query_types::{
 };
 use strum::IntoEnumIterator;
 
-use crate::QueryWriterFlushBatch;
+use crate::{AssignedBlock, FlushBatch};
 
-pub(super) async fn flush<M, B>(
-    payload: &PartitionSchemaBlobTable<B, PayloadKey, PayloadItem>,
-    location: &MetaTable<M, PayloadLocationSchema>,
-    committed_state: &StateIndex,
-    batch: &QueryWriterFlushBatch,
-) -> QueryResult<()>
+pub(crate) fn flush<'a, M, B>(
+    payload: &'a PartitionSchemaBlobTable<B, PayloadKey, PayloadItem>,
+    location: &'a MetaTable<M, PayloadLocationSchema>,
+    committed_state: &'a StateIndex,
+    batch: &'a FlushBatch<'_>,
+) -> LocalBoxFuture<'a, QueryResult<()>>
 where
     M: MetaStore,
     B: BlobTable,
 {
-    let mut family_locations = Vec::new();
-
-    for family in Family::iter() {
-        let items = batch
-            .blocks
-            .iter()
-            .flat_map(|assigned| {
-                let (first, rows) = match family {
-                    Family::BlockHeader => (
-                        assigned.block.block_number(),
-                        vec![encode(&assigned.block.header)],
-                    ),
-                    Family::Transaction => (
-                        assigned.txs.first_primary_id.as_u64(),
-                        assigned
-                            .block
-                            .txs
-                            .iter()
-                            .map(|tx| encode(&tx.envelope))
-                            .collect(),
-                    ),
-                    Family::Log => (
-                        assigned.logs.first_primary_id.as_u64(),
-                        assigned
-                            .block
-                            .txs
-                            .iter()
-                            .flat_map(|tx| tx.logs.iter())
-                            .map(encode)
-                            .collect(),
-                    ),
-                    Family::Trace => (
-                        assigned.traces.first_primary_id.as_u64(),
-                        assigned
-                            .block
-                            .txs
-                            .iter()
-                            .flat_map(|tx| tx.traces.iter())
-                            .map(encode)
-                            .collect(),
-                    ),
-                };
-
-                rows.into_iter().enumerate().map(move |(index, bytes)| {
-                    let id = PrimaryId::new(first + index as u64);
-                    (
-                        PayloadKey::from_id(family, id.as_u64()),
-                        PayloadItem {
-                            bytes: bytes.into(),
-                        },
-                        id,
+    Box::pin(async move {
+        let mut family_locations = Vec::new();
+        for family in Family::iter() {
+            let started = Instant::now();
+            let mut groups: BTreeMap<_, (Vec<_>, Vec<_>)> = BTreeMap::new();
+            let mut item_count = 0usize;
+            let mut add_item = |(key, value, id)| {
+                let (ids, values) = groups.entry(key).or_default();
+                ids.push(id);
+                values.push(value);
+                item_count += 1;
+            };
+            for &AssignedBlock {
+                block,
+                logs,
+                txs,
+                traces,
+            } in &batch.blocks
+            {
+                match family {
+                    Family::BlockHeader => encode_items(
+                        family,
+                        PrimaryId::new(block.block_number()),
+                        std::iter::once(&block.header),
                     )
-                })
-            })
-            .collect::<Box<[_]>>();
-
-        let item_count = items.len();
-
-        let started = Instant::now();
-
-        let groups = items
-            .into_vec()
-            .into_iter()
-            .map(|(key, value, id)| (key, (id, value)))
-            .into_group_map()
-            .into_iter()
-            .collect::<BTreeMap<_, _>>();
-
-        let partition_count = groups.len();
-
-        let mut grouped_items = BTreeMap::new();
-        let mut grouped_ids = BTreeMap::new();
-
-        for (key, items) in groups {
-            let first_id = items.first().expect("payload group is non-empty").0;
-
-            let committed_id = match family {
-                Family::BlockHeader => {
-                    committed_state.next_block_id.checked_sub(1).filter(|head| {
-                        committed_state
-                            .indexed_start
-                            .is_none_or(|start| *head >= start)
-                    })
+                    .for_each(&mut add_item),
+                    Family::Transaction => encode_items(
+                        family,
+                        txs.first_primary_id,
+                        block.txs.iter().map(|tx| &tx.envelope),
+                    )
+                    .for_each(&mut add_item),
+                    Family::Log => encode_items(
+                        family,
+                        logs.first_primary_id,
+                        block.txs.iter().flat_map(|tx| tx.logs.iter()),
+                    )
+                    .for_each(&mut add_item),
+                    Family::Trace => encode_items(
+                        family,
+                        traces.first_primary_id,
+                        block.txs.iter().flat_map(|tx| tx.traces.iter()),
+                    )
+                    .for_each(&mut add_item),
                 }
-                Family::Transaction => committed_state.next_tx_id.checked_sub(1),
-                Family::Log => committed_state.next_log_id.checked_sub(1),
-                Family::Trace => committed_state.next_trace_id.checked_sub(1),
-            };
+            }
+            let partition_count = groups.len();
 
-            let committed_end = match committed_id {
-                Some(committed_id)
-                    if PayloadKey::from_id(family, committed_id)
-                        == PayloadKey::from_id(family, first_id.as_u64()) =>
-                {
-                    location
-                        .get(&PayloadLocationKey {
-                            family,
-                            id: PrimaryId::new(committed_id),
+            let mut grouped_items = BTreeMap::new();
+            let mut grouped_ids = BTreeMap::new();
+            for (key, (ids, values)) in groups {
+                let first_id = ids[0];
+                let committed_id = match family {
+                    Family::BlockHeader => {
+                        committed_state.next_block_id.checked_sub(1).filter(|head| {
+                            committed_state
+                                .indexed_start
+                                .is_none_or(|start| *head >= start)
                         })
-                        .await?
-                        .ok_or(QueryError::MissingData(
-                            "missing committed payload location",
-                        ))?
-                        .payload_end()
+                    }
+                    Family::Transaction => committed_state.next_tx_id.checked_sub(1),
+                    Family::Log => committed_state.next_log_id.checked_sub(1),
+                    Family::Trace => committed_state.next_trace_id.checked_sub(1),
+                };
+                let committed_end = match committed_id {
+                    Some(committed_id)
+                        if PayloadKey::from_id(family, committed_id)
+                            == PayloadKey::from_id(family, first_id.as_u64()) =>
+                    {
+                        location
+                            .get(&PayloadLocationKey {
+                                family,
+                                id: PrimaryId::new(committed_id),
+                            })
+                            .await?
+                            .ok_or(QueryError::MissingData(
+                                "missing committed payload location",
+                            ))?
+                            .payload_end()
+                    }
+                    _ => 0,
+                };
+                grouped_ids.insert(key.clone(), ids.into_boxed_slice());
+                grouped_items.insert(key, (committed_end, values.into_boxed_slice()));
+            }
+
+            let ends = payload.append_batch(grouped_items).await?;
+            for (key, end_values) in ends {
+                let ids = grouped_ids.remove(&key).expect("payload group has IDs");
+                if ids.len() != end_values.len() {
+                    return Err(QueryError::Internal(
+                        "payload append returned mismatched item counts",
+                    ));
                 }
-                _ => 0,
-            };
-
-            let (ids, values): (Vec<_>, Vec<_>) = items.into_iter().unzip();
-            grouped_ids.insert(key.clone(), ids.into_boxed_slice());
-            grouped_items.insert(key, (committed_end, values.into_boxed_slice()));
-        }
-
-        let ends = payload.append_batch(grouped_items).await?;
-
-        for (key, end_values) in ends {
-            let ids = grouped_ids.remove(&key).expect("payload group has IDs");
-
-            if ids.len() != end_values.len() {
-                return Err(QueryError::Internal(
-                    "payload append returned mismatched item counts",
+                family_locations.extend(ids.into_vec().into_iter().zip(end_values).map(
+                    |(id, end)| MetaTablePut {
+                        key: PayloadLocationKey { family, id },
+                        value: PayloadLocation::new(end),
+                    },
                 ));
             }
 
-            family_locations.extend(ids.into_vec().into_iter().zip(end_values).map(|(id, end)| {
-                MetaTablePut {
-                    key: PayloadLocationKey { family, id },
-                    value: PayloadLocation::new(end),
-                }
-            }));
+            tracing::info!(
+                ?family,
+                items = item_count,
+                partitions = partition_count,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "payload partitions flush complete"
+            );
         }
-
+        let location_count = family_locations.len();
+        let started = Instant::now();
+        location
+            .put_batch(family_locations.into_boxed_slice())
+            .await?;
         tracing::info!(
-            ?family,
-            items = item_count,
-            partitions = partition_count,
+            rows = location_count,
             elapsed_ms = started.elapsed().as_millis() as u64,
-            "payload partitions flush complete"
+            "payload locations flush complete"
         );
-    }
+        Ok(())
+    })
+}
 
-    let location_count = family_locations.len();
-
-    let started = Instant::now();
-    location
-        .put_batch(family_locations.into_boxed_slice())
-        .await?;
-    tracing::info!(
-        rows = location_count,
-        elapsed_ms = started.elapsed().as_millis() as u64,
-        "payload locations flush complete"
-    );
-
-    Ok(())
+fn encode_items<T: Encodable>(
+    family: Family,
+    first: PrimaryId,
+    rows: impl Iterator<Item = T>,
+) -> impl Iterator<Item = (PayloadKey, PayloadItem, PrimaryId)> {
+    rows.enumerate().map(move |(offset, row)| {
+        let id = PrimaryId::new(first.as_u64() + offset as u64);
+        let key = PayloadKey::from_id(family, id.as_u64());
+        let item = PayloadItem {
+            bytes: encode(row).into(),
+        };
+        (key, item, id)
+    })
 }
