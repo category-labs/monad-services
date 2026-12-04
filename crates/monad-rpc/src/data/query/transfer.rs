@@ -52,7 +52,7 @@ pub struct TransferQueryItem {
     pub input: Option<Bytes>,
     pub output: Option<Bytes>,
     pub reverted: Option<bool>,
-    pub to: Option<Address>,
+    pub to: Option<Option<Address>>,
     pub trace_address: Option<Vec<u32>>,
     pub transaction_hash: Option<B256>,
     pub transaction_index: Option<U64>,

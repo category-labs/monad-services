@@ -13,8 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use alloy_eip2930::AccessList;
-use alloy_eip7702::SignedAuthorization;
+use alloy_eips::{eip2930::AccessList, eip7702::SignedAuthorization};
 use alloy_primitives::{Address, Bytes, FixedBytes, B256, U256, U64};
 use monad_query_read::{TxQueryFilter, TxQueryItem as ReadTxQueryItem};
 use serde::{Deserialize, Serialize};

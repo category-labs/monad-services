@@ -48,7 +48,7 @@ pub fn chain_data_error(error: QueryError) -> JsonRpcError {
         QueryError::Backend(message) => internal_error(message),
         QueryError::Decode(message) => internal_error(message),
         QueryError::InvalidBlock(message) => internal_error(message),
-        QueryError::MissingData(message) => internal_error(message),
+        QueryError::MissingData(message) | QueryError::Corrupted(message) => internal_error(message),
     }
 }
 

@@ -47,8 +47,6 @@ actix-rt = { workspace = true }
 actix-web = { workspace = true }
 actix-ws = { workspace = true }
 alloy-consensus = { workspace = true }
-alloy-eip2930 = { workspace = true }
-alloy-eip7702 = { workspace = true }
 alloy-eips = { workspace = true }
 alloy-primitives = { workspace = true }
 alloy-rlp = { workspace = true }

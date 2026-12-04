@@ -5228,8 +5228,6 @@ dependencies = [
  "actix-web",
  "actix-ws",
  "alloy-consensus",
- "alloy-eip2930",
- "alloy-eip7702",
  "alloy-eips",
  "alloy-primitives",
  "alloy-rlp",
