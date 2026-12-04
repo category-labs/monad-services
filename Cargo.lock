@@ -5137,6 +5137,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "monad-query-read"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "itertools 0.13.0",
+ "monad-query-schema",
+ "monad-query-types",
+ "serde",
+ "tracing",
+]
+
+[[package]]
 name = "monad-query-schema"
 version = "0.1.0"
 dependencies = [

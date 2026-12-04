@@ -21,6 +21,8 @@ pub type QueryResult<T> = std::result::Result<T, QueryError>;
 pub enum QueryError {
     #[error("backend error: {0}")]
     Backend(String),
+    #[error("corrupted index: {0}")]
+    Corrupted(&'static str),
     #[error("decode error: {0}")]
     Decode(&'static str),
     #[error("invalid request: {0}")]
