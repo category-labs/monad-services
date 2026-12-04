@@ -31,7 +31,7 @@ use monad_query_types::{
     PrimaryId, QueryError, QueryResult,
 };
 
-pub use self::block::{QueryWriterBlock, QueryWriterTx};
+pub use self::block::{EvmBlock, EvmTx};
 
 mod bitmap_index;
 mod block;
@@ -44,7 +44,7 @@ pub(crate) struct QueryWriterFlushBatch {
 }
 
 pub(crate) struct AssignedBlock {
-    pub(crate) block: QueryWriterBlock,
+    pub(crate) block: EvmBlock,
     pub(crate) logs: FamilyMetadata,
     pub(crate) txs: FamilyMetadata,
     pub(crate) traces: FamilyMetadata,
@@ -63,7 +63,7 @@ where
     state: StateIndex,
     last_block_hash: Option<B256>,
 
-    pending: Vec<QueryWriterBlock>,
+    pending: Vec<EvmBlock>,
 }
 
 impl<BM, MM, PM, PB, SM> QueryWriter<BM, MM, PM, PB, SM>
@@ -111,6 +111,10 @@ where
         })
     }
 
+    pub fn indexed_start(&self) -> Option<u64> {
+        self.state.indexed_start
+    }
+
     pub fn next_block_number(&self) -> QueryResult<u64> {
         self.state
             .next_block_id
@@ -118,7 +122,7 @@ where
             .ok_or(QueryError::InvalidBlock("block number overflow"))
     }
 
-    pub fn append(&mut self, block: QueryWriterBlock) -> QueryResult<()> {
+    pub fn append(&mut self, block: EvmBlock) -> QueryResult<()> {
         if block.block_number() != self.next_block_number()? {
             return Err(QueryError::InvalidBlock(
                 "finalized blocks must be appended in order",
@@ -128,7 +132,7 @@ where
         if let Some(previous) = self
             .pending
             .last()
-            .map(QueryWriterBlock::block_hash)
+            .map(EvmBlock::block_hash)
             .or(self.last_block_hash)
         {
             if block.parent_hash() != previous {
@@ -295,7 +299,7 @@ where
         let indexed_start = self
             .state
             .indexed_start
-            .or_else(|| self.pending.first().map(QueryWriterBlock::block_number));
+            .or_else(|| self.pending.first().map(EvmBlock::block_number));
         let next_block_id = self
             .pending
             .last()
