@@ -488,7 +488,7 @@ mod tests {
         App,
     };
     use monad_rpc::{
-        domain::{auth::UNAUTHORIZED_ERROR_CODE, DomainRpc},
+        domain::DomainRpc,
         handlers::resources::{MonadJsonRootSpanBuilder, MonadRpcResources},
         txpool::EthTxPoolBridgeClient,
         types::jsonrpc::ErrorCode,
@@ -529,7 +529,7 @@ mod tests {
         );
         assert_eq!(
             l1_method_error_code(Some(DomainRpc::new(app_state(), Default::default()))).await,
-            UNAUTHORIZED_ERROR_CODE
+            ErrorCode::MethodNotFound as i32
         );
     }
 }
