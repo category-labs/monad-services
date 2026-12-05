@@ -15,12 +15,12 @@
 
 use std::{pin::pin, time::Duration};
 
-use alloy_consensus::{Transaction as _, TxEnvelope};
-use alloy_eips::Decodable2718;
+use alloy_consensus::Transaction;
 use alloy_primitives::{Address, FixedBytes};
 use alloy_rpc_types::Filter;
 use monad_exec_events::BlockCommitState;
 use monad_rpc_docs::rpc;
+use monad_transaction::TxEnvelope;
 use monad_triedb_utils::triedb_env::Triedb;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -152,10 +152,17 @@ fn validate_and_decode_tx(
     allow_unprotected_txs: bool,
     decode_error_fn: impl FnOnce() -> JsonRpcError,
 ) -> Result<TxEnvelope, JsonRpcError> {
-    let tx = TxEnvelope::decode_2718_exact(hex_tx).map_err(|err| {
+    let tx = TxEnvelope::decode_submission(hex_tx).map_err(|err| {
         debug!(?err, "eth txn decode failed");
         decode_error_fn()
     })?;
+
+    if tx.is_monad() && chain_id != monad_transaction::MONAD_DEVNET_CHAIN_ID {
+        return Err(JsonRpcError::with_message(
+            ErrorCode::InvalidParams,
+            "Native transactions are enabled only on devnet",
+        ));
+    }
 
     // drop pre EIP-155 transactions if disallowed by the rpc (for user protection purposes)
     if !allow_unprotected_txs && tx.chain_id().is_none() {
@@ -423,17 +430,24 @@ pub async fn monad_eth_getTransactionByBlockNumberAndIndex<T: Triedb>(
 
 #[cfg(test)]
 mod tests {
-    use alloy_consensus::{SignableTransaction, TxEip1559, TxEnvelope};
+    use alloy_consensus::{SignableTransaction, TxEip1559};
     use alloy_eips::eip2718::Encodable2718;
     use alloy_primitives::{Address, FixedBytes, TxKind};
     use alloy_rlp::Encodable;
     use alloy_signer::SignerSync;
     use alloy_signer_local::PrivateKeySigner;
     use monad_eth_types::EthAccount;
+    use monad_event_ring::SnapshotEventRing;
+    use monad_transaction::TxEnvelope;
     use monad_triedb_utils::mock_triedb::MockTriedb;
 
-    use super::{monad_eth_sendRawTransaction, MonadEthSendRawTransactionParams};
-    use crate::{txpool::EthTxPoolBridgeClient, types::eth_json::UnformattedData};
+    use super::{
+        monad_eth_sendRawTransaction, monad_eth_sendRawTransactionSync,
+        MonadEthSendRawTransactionParams, MonadEthSendRawTransactionSyncParams,
+    };
+    use crate::{
+        event::EventServer, txpool::EthTxPoolBridgeClient, types::eth_json::UnformattedData,
+    };
 
     fn serialize_tx(tx: impl Encodable + Encodable2718) -> UnformattedData {
         let mut rlp_encoded_tx = Vec::new();
@@ -466,6 +480,41 @@ mod tests {
             .sign_hash_sync(&transaction.signature_hash())
             .unwrap();
         transaction.into_signed(signature).into()
+    }
+
+    #[test]
+    fn native_submission_returns_canonical_identity_and_rejects_other_framing() {
+        use alloy_primitives::keccak256;
+        let signer = PrivateKeySigner::from_bytes(&FixedBytes::from([1u8; 32])).unwrap();
+        let transaction = monad_transaction::TxMonad {
+            chain_id: 20143,
+            gas_limit: 21000,
+            max_fee_per_gas: 50_000_000_000,
+            max_priority_fee_per_gas: 2_000_000_000,
+            to: TxKind::Call(signer.address()),
+            ..Default::default()
+        };
+        let signature = signer
+            .sign_hash_sync(&transaction.signature_hash())
+            .unwrap();
+        let submitted = transaction.encode_submission(&signature);
+        let signed: TxEnvelope = transaction.into_signed(signature).into();
+        let decode = |raw: &[u8], chain| {
+            super::validate_and_decode_tx(
+                raw,
+                chain,
+                false,
+                crate::types::jsonrpc::JsonRpcError::invalid_params,
+            )
+        };
+        let decoded = decode(&submitted, 20143).unwrap();
+        assert_eq!(decoded, signed);
+        assert_eq!(*decoded.hash(), keccak256(signed.encoded_2718()));
+        assert_ne!(*decoded.hash(), keccak256(&submitted));
+        assert_eq!(decoded.recover_signer().unwrap(), signer.address());
+        assert!(decode(&signed.encoded_2718(), 20143).is_err());
+        assert!(decode(&submitted, 143).is_err());
+        assert!(decode(&[submitted, vec![0xc0]].concat(), 20143).is_err());
     }
 
     #[tokio::test]
@@ -511,73 +560,73 @@ mod tests {
         }
     }
 
-    // TODO(andr-dev): Re-enable tests after fixing test fixtures
-    // #[tokio::test]
-    // async fn eth_send_raw_transaction_sync() {
-    //     let mut triedb = MockTriedb::default();
-    //     let sender = FixedBytes::<32>::from([1u8; 32]);
-    //     let signer = PrivateKeySigner::from_bytes(&sender).unwrap();
-    //
-    //     triedb.set_account(
-    //         signer.address().0.into(),
-    //         EthAccount {
-    //             nonce: 10,
-    //             ..Default::default()
-    //         },
-    //     );
-    //
-    //     let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
-    //         "TEST",
-    //         include_bytes!(
-    //             "../../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/snapshot.zst"
-    //         ),
-    //         None,
-    //     )
-    //     .unwrap();
-    //
-    //     let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
-    //
-    //     // Test the same validation failures as eth_sendRawTransaction
-    //     // to ensure both methods have consistent validation
-    //     let expected_failures = [
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 11, 1337)), // invalid chain id
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 1_000, 11, 1)), // intrinsic gas too low
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 400_000_000_000, 11, 1)), // gas too high
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 1, 1)), // nonce too low
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 12000, 21_000, 11, 1)), // max priority fee too high
-    //             timeout_ms: Some(2000),
-    //         },
-    //     ];
-    //
-    //     for (idx, case) in expected_failures.into_iter().enumerate() {
-    //         assert!(
-    //             monad_eth_sendRawTransactionSync(
-    //                 &EthTxPoolBridgeClient::for_testing(),
-    //                 &event_server_client,
-    //                 case,
-    //                 1,
-    //                 true,
-    //                 2000,
-    //                 30000,
-    //             )
-    //             .await
-    //             .is_err(),
-    //             "Expected error for case: {:?}",
-    //             idx + 1
-    //         );
-    //     }
-    // }
+    #[tokio::test]
+    async fn eth_send_raw_transaction_sync() {
+        let mut triedb = MockTriedb::default();
+        let sender = FixedBytes::<32>::from([1u8; 32]);
+        let signer = PrivateKeySigner::from_bytes(&sender).unwrap();
+
+        triedb.set_account(
+            signer.address().0.into(),
+            EthAccount {
+                nonce: 10,
+                ..Default::default()
+            },
+        );
+
+        let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
+            "TEST",
+            &monad_exec_events::test_utils::mainnet_30b_15m::snapshot(),
+            None,
+        )
+        .unwrap();
+
+        let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
+
+        // Test the same validation failures as eth_sendRawTransaction
+        // to ensure both methods have consistent validation
+        let expected_failures = [
+            MonadEthSendRawTransactionSyncParams {
+                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 11, 1337)), // invalid chain id
+                timeout_ms: Some(2000),
+            },
+            MonadEthSendRawTransactionSyncParams {
+                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 1_000, 11, 1)), // intrinsic gas too low
+                timeout_ms: Some(2000),
+            },
+            MonadEthSendRawTransactionSyncParams {
+                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 400_000_000_000, 11, 1)), // gas too high
+                timeout_ms: Some(2000),
+            },
+            MonadEthSendRawTransactionSyncParams {
+                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 1, 1)), // nonce too low
+                timeout_ms: Some(2000),
+            },
+            MonadEthSendRawTransactionSyncParams {
+                hex_tx: serialize_tx(make_tx(sender, 1000, 12000, 21_000, 11, 1)), // max priority fee too high
+                timeout_ms: Some(2000),
+            },
+        ];
+
+        for (idx, case) in expected_failures.into_iter().enumerate() {
+            assert!(
+                monad_eth_sendRawTransactionSync(
+                    &EthTxPoolBridgeClient::for_testing(),
+                    &event_server_client,
+                    case,
+                    1,
+                    true,
+                    2000,
+                    30000,
+                )
+                .await
+                .is_err(),
+                "Expected error for case: {:?}",
+                idx + 1
+            );
+        }
+    }
 }
+
+#[cfg(test)]
+mod ethereum_rpc_compat;
