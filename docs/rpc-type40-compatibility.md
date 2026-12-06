@@ -4,11 +4,11 @@ The RPC service supports native `0x40` transactions using the consensus types fr
 
 Native transactions extend the response types and numeric ranges clients can encounter. Strict Ethereum-only decoders need updating on native-enabled networks, and direct Rust integrations have source API changes. These boundaries are detailed below.
 
-The native scope is sender-paid calls, contract creation and optional access lists at the native execution revision. Authorization lists, sponsorship, batching, nonempty auxiliary data and node-managed signing are outside this milestone. See the [development profile](https://github.com/category-labs/monad-bft/blob/be7eea8db4d927284b853506c4642acc9c82d1dc/docs/monad-type-40.md) for the paired execution implementation and runtime setup. Set the same `MONAD_DEVNET_FORK_TS` on RPC, genesis and execution as the BFT devnet override’s `execution_v_next_activation`. The built-in devnet enables the revision from genesis. Mainnet, testnet and Hive have no activation scheduled.
+The native scope is sender-paid calls, contract creation and optional access lists at the native execution revision. Authorization lists, sponsorship, batching, nonempty auxiliary data and node-managed signing are outside this milestone. See the [development profile](https://github.com/category-labs/monad-bft/blob/51a0158dd2f244658c08ef065b5bd29d1cf7c070/docs/monad-type-40.md) for the paired execution implementation and runtime setup. Set the same `MONAD_DEVNET_FORK_TS` on RPC, genesis and execution as the BFT devnet override’s `execution_v_next_activation`. The built-in devnet enables the revision from genesis. Mainnet, testnet and Hive have no activation scheduled.
 
 ## Matched dependencies
 
-The services workspace pins consensus to `be7eea8db4d927284b853506c4642acc9c82d1dc` and execution to `049c1fd53d19861d0510a861289abd4a7af6a955`, the revision in the BFT submodule. The RPC simulation and event crates come directly from execution. Cargo resolves one copy each of `monad-transaction` and `monad-triedb` for the RPC, archive and consensus crates.
+The services workspace pins consensus to `51a0158dd2f244658c08ef065b5bd29d1cf7c070` and execution to `26666aaac24abb42151a44cd17ab9dafe42e0a47`, the revision in the BFT submodule. The RPC simulation and event crates come directly from execution. Cargo resolves one copy each of `monad-transaction` and `monad-triedb` for the RPC, archive and consensus crates.
 
 ## RPC surface compared
 
@@ -25,7 +25,7 @@ The services workspace pins consensus to `be7eea8db4d927284b853506c4642acc9c82d1
 | WebSocket event payloads | Transaction and receipt events use the shared serializers that support native types. | Subscription names, filters and existing Ethereum payload fields are preserved. |
 | `eth_simulateV1` | Uses the shared transaction envelope and forwards the existing validation flag to the updated execution API. | Preserves both upstream validation modes, including `validation: false`. |
 
-Implementation: [submission](../crates/monad-rpc/src/handlers/eth/txn.rs), [call conversion](../crates/monad-rpc/src/handlers/eth/call.rs), [fees](../crates/monad-rpc/src/handlers/eth/gas.rs), [data and logs](../crates/monad-rpc/src/data/mod.rs), and [shared RPC representations](https://github.com/category-labs/monad/blob/049c1fd53d19861d0510a861289abd4a7af6a955/rust/crates/monad-transaction/src/rpc.rs).
+Implementation: [submission](../crates/monad-rpc/src/handlers/eth/txn.rs), [call conversion](../crates/monad-rpc/src/handlers/eth/call.rs), [fees](../crates/monad-rpc/src/handlers/eth/gas.rs), [data and logs](../crates/monad-rpc/src/data/mod.rs), and [shared RPC representations](https://github.com/category-labs/monad/blob/26666aaac24abb42151a44cd17ab9dafe42e0a47/rust/crates/monad-transaction/src/rpc.rs).
 
 The existing Ethereum call converter infers encoding from fee and authorization fields even when a type is supplied. That behavior, including access lists with legacy gas pricing, is preserved; only explicit `type: "0x40"` takes the new conversion branch.
 
@@ -37,7 +37,7 @@ The existing Ethereum call converter infers encoding from fee and authorization 
 | Clients with exhaustive Ethereum-only transaction or receipt decoders | **Can break on native-enabled devnets.** Add `0x40` decoding before reading native transactions, receipts, mixed blocks or transaction/receipt events. A client can encounter these responses even if it only submits Ethereum transactions. Raw-byte consumers also need the native transaction and receipt formats. |
 | Clients using uint128 fees | Native fee caps, effective prices and rewards now fit uint128; outer chain IDs fit uint64. Values remain uint256. JSON remains hex quantities. |
 | Rust code depending directly on RPC/envelope types | **Source API changes.** The native envelope remains in `monad-transaction` and now implements Alloy's `Transaction` trait. Its RPC exports alias Alloy generic types; fees/outer chain IDs now use u128/u64. Import the traits and update callers of the former custom wrappers. |
-| Deployments sharing execution event rings | **Internal schema change.** Build execution producers and RPC readers from the paired revisions and use a fresh event ring. Old live rings are rejected by production schema validation; see the [development profile](https://github.com/category-labs/monad-bft/blob/be7eea8db4d927284b853506c4642acc9c82d1dc/docs/monad-type-40.md). |
+| Deployments sharing execution event rings | **Internal schema change.** Build execution producers and RPC readers from the paired revisions and use a fresh event ring. Old live rings are rejected by production schema validation; see the [development profile](https://github.com/category-labs/monad-bft/blob/51a0158dd2f244658c08ef065b5bd29d1cf7c070/docs/monad-type-40.md). |
 
 Transaction JSON object member order can change. Fields and values are preserved for existing Ethereum transactions, but byte-for-byte JSON comparisons must normalize object order. Member order is not part of the JSON-RPC contract.
 
@@ -54,7 +54,7 @@ Recorded compatibility-fix validation on Linux x86-64 category-box, **2026-11-13
 
 | Check | Coverage | Result |
 | --- | --- | --- |
-| [Shared transaction crate](https://github.com/category-labs/monad/blob/049c1fd53d19861d0510a861289abd4a7af6a955/rust/crates/monad-transaction/tests/rpc.rs) | Codec/framing coverage and receipt-reader defaults, aliases, null handling and 256-bit boundaries | 17 passed across the crate |
+| [Shared transaction crate](https://github.com/category-labs/monad/blob/26666aaac24abb42151a44cd17ab9dafe42e0a47/rust/crates/monad-transaction/tests/rpc.rs) | Codec/framing coverage and receipt-reader defaults, aliases, null handling and 256-bit boundaries | 17 passed across the crate |
 | [Ethereum wire compatibility](../crates/monad-rpc/tests/ethereum_wire_compat.rs) | Types `0x0`–`0x4`: encodings, hashes, recovery, transaction/receipt/block/fee-history JSON and reader behavior | 13 passed |
 | Full RPC unit suite | [252 call-conversion combinations plus 19 boundary cases](../crates/monad-rpc/src/handlers/eth/call/ethereum_rpc_compat.rs), [384 raw-admission combinations and native chain checks](../crates/monad-rpc/src/handlers/eth/txn/ethereum_rpc_compat.rs), [native log handling](../crates/monad-rpc/src/data/native_logs_tests.rs), existing fill-transaction, event and WebSocket tests | 191 passed |
 
@@ -78,10 +78,10 @@ The approved profile now bounds native fee caps to uint128 and outer chain IDs t
 
 Native requests are checked before effective-price normalization, and native RPC transaction JSON rejects oversized `gasPrice` rather than inheriting Alloy's metadata saturation. Values and gas/balance arithmetic remain uint256. In-range native canonical encoding, hashes, receipt encoding and standard JSON fields are unchanged. Oversized native raw inputs use the existing method-specific decode error, including oversized chain IDs that previously reached wrong-chain validation.
 
-The earlier validation results above describe the previous wide-quantity implementation. The amended sources pass 19 shared-crate tests, 14 Ethereum wire tests and all 193 RPC unit tests on category-box. Execution `6be73f870c34e4ba380dfe8ec0e6430d8022edeb` introduced the amendment; broader paired validation is recorded in [the development profile](https://github.com/category-labs/monad-bft/blob/be7eea8db4d927284b853506c4642acc9c82d1dc/docs/monad-type-40.md#alloy-numeric-bound-amendment-2026-11-16). No deployment or Viem/Rabby bound change is included.
+The earlier validation results above describe the previous wide-quantity implementation. The amended sources pass 19 shared-crate tests, 14 Ethereum wire tests and all 193 RPC unit tests on category-box. Execution `6be73f870c34e4ba380dfe8ec0e6430d8022edeb` introduced the amendment; broader paired validation is recorded in [the development profile](https://github.com/category-labs/monad-bft/blob/51a0158dd2f244658c08ef065b5bd29d1cf7c070/docs/monad-type-40.md#alloy-numeric-bound-amendment-2026-11-16). No deployment or Viem/Rabby bound change is included.
 
 ## Rust client crate (2026-11-17)
 
 Both `monad-transaction` and the new `monad-alloy` client crate live in the execution repository's Rust workspace. Their responsibilities are separate: nodes consume only the protocol crate, while applications use the Alloy network/request/provider adapter. The shared RPC aliases and Ethereum serializers are unchanged; no RPC methods, JSON fields, native commitments or submission encodings change.
 
-BFT retains its path dependency through the existing execution submodule. See the [development profile](https://github.com/category-labs/monad-bft/blob/be7eea8db4d927284b853506c4642acc9c82d1dc/docs/monad-type-40.md#rust-crate-separation-2026-11-17) for the package boundaries and validation results. No separate shared repository or additional publication dependency is introduced.
+BFT retains its path dependency through the existing execution submodule. See the [development profile](https://github.com/category-labs/monad-bft/blob/51a0158dd2f244658c08ef065b5bd29d1cf7c070/docs/monad-type-40.md#rust-crate-separation-2026-11-17) for the package boundaries and validation results. No separate shared repository or additional publication dependency is introduced.
