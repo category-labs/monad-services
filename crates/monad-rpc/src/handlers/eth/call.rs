@@ -1986,7 +1986,14 @@ mod native_request_tests {
     }
 
     #[test]
-    fn native_request_rejects_other_fee_auth_blob_and_chain_semantics() {
+    fn native_request_conversion_preserves_the_requested_chain_id() {
+        let mut request = native_request();
+        request.chain_id = Some(U64::from(143));
+        assert_eq!(TxEnvelope::try_from(request).unwrap().chain_id(), Some(143));
+    }
+
+    #[test]
+    fn native_request_rejects_unsupported_fields_and_out_of_range_values() {
         let mut request = native_request();
         request.authorization_list = Some(vec![]);
         assert!(TxEnvelope::try_from(request).is_err());
@@ -1997,9 +2004,6 @@ mod native_request_tests {
         request.gas_price_details = GasPriceDetails::Legacy {
             gas_price: U256::ONE,
         };
-        assert!(TxEnvelope::try_from(request).is_err());
-        let mut request = native_request();
-        request.chain_id = Some(U64::from(143));
         assert!(TxEnvelope::try_from(request).is_err());
         let mut request = native_request();
         request.nonce = Some(U64::MAX);
