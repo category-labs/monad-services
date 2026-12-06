@@ -157,13 +157,6 @@ fn validate_and_decode_tx(
         decode_error_fn()
     })?;
 
-    if tx.is_monad() && chain_id != monad_transaction::MONAD_DEVNET_CHAIN_ID {
-        return Err(JsonRpcError::with_message(
-            ErrorCode::InvalidParams,
-            "Native transactions are enabled only on devnet",
-        ));
-    }
-
     // drop pre EIP-155 transactions if disallowed by the rpc (for user protection purposes)
     if !allow_unprotected_txs && tx.chain_id().is_none() {
         return Err(JsonRpcError::with_message(

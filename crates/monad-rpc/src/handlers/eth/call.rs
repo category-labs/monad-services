@@ -322,7 +322,7 @@ impl TryFrom<CallRequest> for TxEnvelope {
                 return Err(JsonRpcError::invalid_params());
             };
             let chain_id = chain_id.unwrap_or_default().to::<u64>();
-            if chain_id != monad_transaction::MONAD_DEVNET_CHAIN_ID || nonce == u64::MAX {
+            if nonce == u64::MAX {
                 return Err(JsonRpcError::invalid_params());
             }
             let max_fee_per_gas = u128::try_from(max_fee_per_gas.unwrap_or_default())
