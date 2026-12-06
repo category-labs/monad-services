@@ -43,7 +43,7 @@ Transaction JSON object member order can change. Fields and values are preserved
 
 ## Compatibility fixes included
 
-- **Wrong-chain errors:** Both raw-send methods retain `-32003` (`TransactionRejected`) for a transaction chain mismatch, including in-range uint64 native chain IDs in the message. Oversized native IDs now fail decoding instead. Before activation, a pool rejection returns `-32000` with `Unsupported transaction type`. Historical call and estimate requests use the selected block revision. Simulation uses each simulated block’s timestamp.
+- **Wrong-chain errors:** Both raw-send methods retain `-32003` (`TransactionRejected`) for a transaction chain mismatch, including in-range uint64 native chain IDs in the message. Oversized native IDs now fail decoding instead. Before activation, a pool rejection returns `-32000` with `Unsupported transaction type`. Resubmitting the same native transaction after a type rejection asks the pool again, so the signed bytes can be admitted at activation. Historical call and estimate requests use the selected block revision. Simulation uses each simulated block’s timestamp.
 - **Nullable receipt prices:** The shared Rust receipt reader accepts missing/null `effectiveGasPrice` and its `gasPrice` alias as zero, preserving the previous Alloy behavior. The Alloy reader now retains uint128 precision; malformed, overflowing or duplicate fields remain errors. This fix is in the pinned execution crate. It affects receipt deserialization by Rust consumers; the server continues to emit a numeric hex quantity.
 
 ## Regression tests and validation

@@ -21,7 +21,10 @@ use std::{
 
 use alloy_primitives::{Address, TxHash};
 use dashmap::{DashMap, Entry};
-use monad_eth_txpool_types::{EthTxPoolEvent, EthTxPoolEventType, EthTxPoolSnapshot};
+use monad_eth_block_policy::validation::StaticValidationError;
+use monad_eth_txpool_types::{
+    EthTxPoolDropReason, EthTxPoolEvent, EthTxPoolEventType, EthTxPoolSnapshot,
+};
 use monad_transaction::TxEnvelope;
 use tokio::time::Instant;
 
@@ -108,7 +111,24 @@ impl EthTxPoolBridgeState {
 
         match self.status.entry(hash) {
             Entry::Occupied(mut o) => {
-                let mut receiver = o.get_mut().subscribe();
+                if tx.as_monad().is_some()
+                    && matches!(
+                        *o.get().borrow(),
+                        TxStatus::Dropped {
+                            reason: EthTxPoolDropReason::NotWellFormed(
+                                StaticValidationError::UnsupportedTransactionType
+                            )
+                        }
+                    )
+                {
+                    // A fork can enable this type between submissions. The previous
+                    // callers must still see the pool's decision for their attempt.
+                    let (sender, receiver) = tokio::sync::watch::channel(TxStatus::Unknown);
+                    o.insert(sender);
+                    let _ = tx_status_recv_send.send(receiver);
+                    return true;
+                }
+                let mut receiver = o.get().subscribe();
 
                 let known = match &*receiver.borrow() {
                     TxStatus::Unknown => false,
@@ -303,6 +323,56 @@ mod test {
 
         assert_eq!(state.status.len(), 1);
         assert_eq!(state_view.status.len(), 1);
+    }
+
+    #[test]
+    fn native_submission_rechecks_a_cached_type_rejection() {
+        use alloy_consensus::SignableTransaction;
+        use alloy_primitives::{Signature, U256};
+        use monad_eth_block_policy::validation::StaticValidationError;
+        use monad_transaction::TxMonad;
+
+        let (state, _, mut queue, ethereum) = setup();
+        let native: TxEnvelope = TxMonad::default()
+            .into_signed(Signature::new(U256::ONE, U256::ONE, false))
+            .into();
+        let unsupported =
+            EthTxPoolDropReason::NotWellFormed(StaticValidationError::UnsupportedTransactionType);
+        for (tx, reason, retry) in [
+            (&ethereum, unsupported, false),
+            (&native, EthTxPoolDropReason::InvalidSignature, false),
+            (&native, unsupported, true),
+        ] {
+            let hash = *tx.tx_hash();
+            state.handle_events(
+                &mut queue,
+                vec![EthTxPoolEvent {
+                    tx_hash: hash,
+                    action: EthTxPoolEventType::Drop { reason },
+                }],
+            );
+            let previous = state.status.get(&hash).unwrap().subscribe();
+            let (send, mut recv) = tokio::sync::oneshot::channel();
+            assert_eq!(state.add_tx(&mut queue, tx, send), retry);
+            let current = recv.try_recv().unwrap();
+            assert_eq!(*previous.borrow(), TxStatus::Dropped { reason });
+            if retry {
+                assert!(!current.same_channel(&previous));
+                assert_eq!(*current.borrow(), TxStatus::Unknown);
+                state.handle_events(
+                    &mut queue,
+                    vec![EthTxPoolEvent {
+                        tx_hash: hash,
+                        action: EthTxPoolEventType::Commit,
+                    }],
+                );
+                assert_eq!(*current.borrow(), TxStatus::Committed);
+                assert_eq!(*previous.borrow(), TxStatus::Dropped { reason });
+            } else {
+                assert!(current.same_channel(&previous));
+                assert_eq!(*current.borrow(), TxStatus::Dropped { reason });
+            }
+        }
     }
 
     #[tokio::test]

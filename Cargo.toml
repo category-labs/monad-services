@@ -14,6 +14,7 @@ monad-rpc-docs-derive = { path = "./crates/monad-rpc/monad-rpc-docs/monad-rpc-do
 monad-chain-config     = { git = "https://github.com/category-labs/monad-bft", rev = "d654834842fe7d46dd0ce26f299c31aa2acda6e0" }
 monad-compress         = { git = "https://github.com/category-labs/monad-bft", rev = "d654834842fe7d46dd0ce26f299c31aa2acda6e0" }
 monad-eth-testutil     = { git = "https://github.com/category-labs/monad-bft", rev = "d654834842fe7d46dd0ce26f299c31aa2acda6e0" }
+monad-eth-block-policy = { git = "https://github.com/category-labs/monad-bft", rev = "d654834842fe7d46dd0ce26f299c31aa2acda6e0" }
 monad-eth-txpool-ipc   = { git = "https://github.com/category-labs/monad-bft", rev = "d654834842fe7d46dd0ce26f299c31aa2acda6e0" }
 monad-eth-txpool-types = { git = "https://github.com/category-labs/monad-bft", rev = "d654834842fe7d46dd0ce26f299c31aa2acda6e0" }
 monad-eth-types        = { git = "https://github.com/category-labs/monad-bft", rev = "d654834842fe7d46dd0ce26f299c31aa2acda6e0" }

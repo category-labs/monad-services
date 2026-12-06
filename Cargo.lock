@@ -5254,6 +5254,7 @@ dependencies = [
  "monad-archive",
  "monad-chain-config",
  "monad-eth-testutil",
+ "monad-eth-block-policy",
  "monad-eth-txpool-ipc",
  "monad-eth-txpool-types",
  "monad-eth-types",
