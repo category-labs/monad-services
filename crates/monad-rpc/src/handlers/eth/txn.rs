@@ -445,7 +445,12 @@ mod tests {
         MonadEthSendRawTransactionParams, MonadEthSendRawTransactionSyncParams,
     };
     use crate::{
-        event::EventServer, txpool::EthTxPoolBridgeClient, types::eth_json::UnformattedData,
+        event::EventServer,
+        txpool::EthTxPoolBridgeClient,
+        types::{
+            eth_json::UnformattedData,
+            jsonrpc::{ErrorCode, JsonRpcError},
+        },
     };
 
     fn serialize_tx(tx: impl Encodable + Encodable2718) -> UnformattedData {
@@ -499,12 +504,7 @@ mod tests {
         let submitted = transaction.encode_submission(&signature);
         let signed: TxEnvelope = transaction.into_signed(signature).into();
         let decode = |raw: &[u8], chain| {
-            super::validate_and_decode_tx(
-                raw,
-                chain,
-                false,
-                crate::types::jsonrpc::JsonRpcError::invalid_params,
-            )
+            super::validate_and_decode_tx(raw, chain, false, JsonRpcError::invalid_params)
         };
         let mut outer = &submitted[1..];
         let mut body = alloy_rlp::Header::decode_bytes(&mut outer, true).unwrap();
@@ -522,13 +522,24 @@ mod tests {
             out.extend_from_slice(payload);
             out
         };
+        let submit = |features: &[u8], auxiliary: &[u8]| {
+            let mut fields = alloy_rlp::encode(chain);
+            fields.extend_from_slice(&list(features));
+            fields.extend_from_slice(auxiliary);
+            [vec![0x40], list(&fields)].concat()
+        };
+        let witness = list(&[0xc2, 0x01, 0x01]);
+        let baseline_with_witness = submit(&features, &witness);
         features.extend_from_slice(&[0xc2, 0x21, 0xc0]);
-        let mut fields = alloy_rlp::encode(chain);
-        fields.extend_from_slice(&list(&features));
-        fields.push(0xc0);
-        let mut unsupported = vec![0x40];
-        unsupported.extend_from_slice(&list(&fields));
-        assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32010);
+        let mut unsupported = submit(&features, &witness);
+        for malformed in [JsonRpcError::txn_decode_error as fn() -> _, || {
+            JsonRpcError::new(ErrorCode::TransactionUnready)
+        }] {
+            let check = |raw: &[u8]| super::validate_and_decode_tx(raw, chain, false, malformed);
+            assert_eq!(check(&baseline_with_witness).unwrap_err(), malformed());
+            assert_eq!(check(&unsupported).unwrap_err().code, -32010);
+            assert_eq!(check(&submit(&features, &[0xc0])).unwrap_err().code, -32010);
+        }
         unsupported.push(0);
         assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32602);
         let decoded = decode(&submitted, 20143).unwrap();
