@@ -24,7 +24,7 @@ use criterion::{
 };
 use itertools::Itertools;
 use monad_rpc::types::{
-    eth_json::{serialize_result, MonadBlock, MonadLog, MonadTransactionReceipt},
+    eth_json::{serialize_result, MonadBlock, MonadLog, MonadTransaction, MonadTransactionReceipt},
     jsonrpc::{RequestId, Response, ResponseWrapper},
 };
 use monad_transaction::rpc::Block;
@@ -93,7 +93,7 @@ fn bench(c: &mut Criterion) {
                                 &idx.to_le_bytes(),
                             ))
                             .unwrap();
-                        serde_json::from_value(serde_json::to_value(transaction).unwrap()).unwrap()
+                        MonadTransaction(transaction.convert())
                     })
                     .collect(),
             ),
