@@ -5140,6 +5140,10 @@ dependencies = [
 name = "monad-query-read"
 version = "0.1.0"
 dependencies = [
+ "alloy-consensus",
+ "alloy-eips",
+ "alloy-primitives",
+ "alloy-rlp",
  "bytes",
  "futures",
  "itertools 0.13.0",
@@ -5147,6 +5151,7 @@ dependencies = [
  "monad-query-types",
  "pin-project-lite",
  "serde",
+ "serde_with",
  "tracing",
 ]
 
