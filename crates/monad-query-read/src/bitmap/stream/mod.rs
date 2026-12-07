@@ -22,11 +22,14 @@ use std::{
 
 use futures::Stream;
 use monad_query_schema::{family::Family, tables::bitmap::BitmapTables};
-use monad_query_types::store::{blob::table::BlobTable, meta::MetaStore};
+use monad_query_types::{
+    store::{blob::table::BlobTable, meta::MetaStore},
+    QueryError, QueryResult,
+};
 use pin_project_lite::pin_project;
 
 use super::BitmapFilter;
-use crate::{request::QueryOrder, QueryResult};
+use crate::request::QueryOrder;
 
 mod all;
 mod any;
@@ -61,6 +64,7 @@ where
 }
 
 pin_project! {
+    #[project = BitmapCandidateStreamProj]
     pub(crate) struct BitmapCandidateStream<'a, BM, SM>
     where
         BM: BlobTable,
@@ -69,6 +73,7 @@ pin_project! {
         context: BitmapCandidateStreamContext<'a, BM, SM>,
         max_batch_size: u64,
         pending: VecDeque<Range<u64>>,
+        pending_error: Option<QueryError>,
         #[pin]
         kind: BitmapCandidateStreamKind<'a, BM, SM>,
     }
@@ -113,6 +118,7 @@ where
             context,
             max_batch_size,
             pending: VecDeque::new(),
+            pending_error: None,
         }
     }
 }
@@ -163,43 +169,66 @@ where
     type Item = QueryResult<Box<[Range<u64>]>>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
-        let mut this = self.project();
+        let BitmapCandidateStreamProj {
+            context,
+            max_batch_size,
+            pending,
+            pending_error,
+            mut kind,
+        } = self.project();
+
+        if let Some(error) = pending_error.take() {
+            return Poll::Ready(Some(Err(error)));
+        }
+
+        let mut batch = Vec::new();
+        let mut window = None;
+
         loop {
-            if let Some(range) = this.pending.pop_front() {
-                let (batch, remainder) = match this.context.order {
-                    QueryOrder::Ascending => {
-                        let end = range
-                            .start
-                            .saturating_add(*this.max_batch_size)
-                            .min(range.end);
-                        (
-                            range.start..end,
-                            (end < range.end).then_some(end..range.end),
-                        )
+            let Some(range) = pending.pop_front() else {
+                match kind.as_mut().poll_next(cx, context) {
+                    Poll::Ready(Some(Ok(ranges))) => pending.extend(ranges),
+                    status if batch.is_empty() => return status,
+                    Poll::Ready(Some(Err(error))) => {
+                        *pending_error = Some(error);
+                        break;
                     }
-                    QueryOrder::Descending => {
-                        let start = range
-                            .end
-                            .saturating_sub(*this.max_batch_size)
-                            .max(range.start);
-                        (
-                            start..range.end,
-                            (range.start < start).then_some(range.start..start),
-                        )
-                    }
-                };
-                if let Some(remainder) = remainder {
-                    this.pending.push_front(remainder);
+                    Poll::Pending | Poll::Ready(None) => break,
                 }
-                return Poll::Ready(Some(Ok(Box::new([batch]))));
+
+                continue;
+            };
+
+            let window = window.get_or_insert_with(|| match context.order {
+                QueryOrder::Ascending => range.start..range.start.saturating_add(*max_batch_size),
+                QueryOrder::Descending => range.end.saturating_sub(*max_batch_size)..range.end,
+            });
+
+            let part = range.start.max(window.start)..range.end.min(window.end);
+
+            if part.is_empty() {
+                pending.push_front(range);
+                break;
             }
 
-            match this.kind.as_mut().poll_next(cx, this.context) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(None) => return Poll::Ready(None),
-                Poll::Ready(Some(Err(error))) => return Poll::Ready(Some(Err(error))),
-                Poll::Ready(Some(Ok(ranges))) => this.pending.extend(ranges.into_vec()),
+            if part.start > range.start {
+                pending.push_front(range.start..part.start);
+            } else if part.end < range.end {
+                pending.push_front(part.end..range.end);
+            }
+
+            let full = match context.order {
+                QueryOrder::Ascending => part.end == window.end,
+                QueryOrder::Descending => part.start == window.start,
+            };
+
+            batch.push(part);
+
+            if full {
+                break;
             }
         }
+
+        Poll::Ready(Some(Ok(batch.into_boxed_slice())))
     }
 }

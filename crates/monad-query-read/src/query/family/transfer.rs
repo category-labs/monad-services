@@ -142,6 +142,10 @@ impl QueryFamily for TransferQuery {
         item.block_number
     }
 
+    fn relations(&self) -> TransactionRelations {
+        self.relations
+    }
+
     fn relation_keys(&self, item: &Self::Item) -> Box<[RelationKey]> {
         let mut keys = Vec::new();
 
