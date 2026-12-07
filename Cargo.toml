@@ -11,22 +11,24 @@ monad-query-write     = { path = "./crates/monad-query-write" }
 monad-rpc-docs        = { path = "./crates/monad-rpc/monad-rpc-docs" }
 monad-rpc-docs-derive = { path = "./crates/monad-rpc/monad-rpc-docs/monad-rpc-docs-derive" }
 
-monad-chain-config     = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-compress         = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-eth-testutil     = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-eth-txpool-ipc   = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-eth-txpool-types = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-eth-types        = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-ethcall          = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-event-ring       = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-exec-events      = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-metrics          = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-node-config      = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-pprof            = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-tracing-timing   = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-triedb-utils     = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-types            = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
-monad-version          = { git = "https://github.com/category-labs/monad-bft", rev = "4d03eac861510cb0c09f80221e55b5ac430d09d0" }
+monad-chain-config     = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-compress         = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-eth-block-policy = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-eth-testutil     = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-eth-txpool-ipc   = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-eth-txpool-types = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-eth-types        = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-ethcall          = { git = "https://github.com/category-labs/monad", rev = "22762aab7531d543cde848d3e2c5f9738d6585c2" }
+monad-event-ring       = { git = "https://github.com/category-labs/monad", rev = "22762aab7531d543cde848d3e2c5f9738d6585c2" }
+monad-exec-events      = { git = "https://github.com/category-labs/monad", rev = "22762aab7531d543cde848d3e2c5f9738d6585c2" }
+monad-metrics          = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-node-config      = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-pprof            = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-tracing-timing   = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-transaction      = { git = "https://github.com/category-labs/monad", rev = "22762aab7531d543cde848d3e2c5f9738d6585c2" }
+monad-triedb-utils     = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-types            = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
+monad-version          = { git = "https://github.com/category-labs/monad-bft", rev = "6972ee9fefe3a093dd66aadaf2ee628eba7629d5" }
 
 actix = "0.13"
 actix-http = { version = "3.11.1", default-features = false }
@@ -42,9 +44,11 @@ alloy-rpc-types = { version = "2.0", default-features = false, features = ["eth"
 alloy-signer = "2.0"
 alloy-signer-local = "2.0"
 arbitrary = "1.4.1"
+arrayvec = "0.7"
 async-stream = "0.3.6"
 async-trait = "0.1"
 auto_impl = "1.3.0"
+awc = { version = "3", default-features = false }
 aws-config = "1.8.13"
 aws-sdk-dynamodb = { version = "1.104.0", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }
 aws-sdk-s3 = { version = "1.122.0", default-features = false, features = ["behavior-version-latest", "sigv4a", "rt-tokio", "default-https-client"] }
@@ -106,6 +110,12 @@ tracing-subscriber = "0.3"
 url = "2.5.0"
 validator = { version = "0.21.0", features = ["derive"] }
 zstd = "0.13"
+
+# Unify execution types and the native library while the execution and consensus PRs are open.
+# Remove this patch after both merge and update the dependency revisions together.
+[patch."https://github.com/category-labs/monad-bft"]
+monad-transaction = { git = "https://github.com/category-labs/monad", rev = "22762aab7531d543cde848d3e2c5f9738d6585c2" }
+monad-triedb      = { git = "https://github.com/category-labs/monad", rev = "22762aab7531d543cde848d3e2c5f9738d6585c2" }
 
 [profile.dev]
 opt-level = 1
