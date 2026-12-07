@@ -152,9 +152,17 @@ fn validate_and_decode_tx(
     allow_unprotected_txs: bool,
     decode_error_fn: impl FnOnce() -> JsonRpcError,
 ) -> Result<TxEnvelope, JsonRpcError> {
-    let tx = TxEnvelope::decode_submission(hex_tx).map_err(|err| {
+    let tx = TxEnvelope::decode_submission_with_error(hex_tx).map_err(|err| {
         debug!(?err, "eth txn decode failed");
-        decode_error_fn()
+        match err {
+            monad_transaction::SubmissionDecodeError::UnsupportedFeature(key) => {
+                JsonRpcError::with_message(
+                    ErrorCode::UnsupportedTransactionFeature,
+                    format!("Unsupported transaction feature 0x{key:02x}"),
+                )
+            }
+            monad_transaction::SubmissionDecodeError::Malformed(_) => decode_error_fn(),
+        }
     })?;
 
     // drop pre EIP-155 transactions if disallowed by the rpc (for user protection purposes)
@@ -500,6 +508,31 @@ mod tests {
                 crate::types::jsonrpc::JsonRpcError::invalid_params,
             )
         };
+        let mut outer = &submitted[1..];
+        let mut body = alloy_rlp::Header::decode_bytes(&mut outer, true).unwrap();
+        let chain = <u64 as alloy_rlp::Decodable>::decode(&mut body).unwrap();
+        let mut features = alloy_rlp::Header::decode_bytes(&mut body, true)
+            .unwrap()
+            .to_vec();
+        let list = |payload: &[u8]| {
+            let mut out = Vec::new();
+            alloy_rlp::Header {
+                list: true,
+                payload_length: payload.len(),
+            }
+            .encode(&mut out);
+            out.extend_from_slice(payload);
+            out
+        };
+        features.extend_from_slice(&[0xc2, 0x21, 0xc0]);
+        let mut fields = alloy_rlp::encode(chain);
+        fields.extend_from_slice(&list(&features));
+        fields.push(0xc0);
+        let mut unsupported = vec![0x40];
+        unsupported.extend_from_slice(&list(&fields));
+        assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32010);
+        unsupported.push(0);
+        assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32602);
         let decoded = decode(&submitted, 20143).unwrap();
         assert_eq!(decoded, signed);
         assert_eq!(*decoded.hash(), keccak256(signed.encoded_2718()));
