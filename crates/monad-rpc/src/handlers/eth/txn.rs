@@ -437,10 +437,8 @@ mod tests {
     use alloy_rlp::Encodable;
     use alloy_signer::SignerSync;
     use alloy_signer_local::PrivateKeySigner;
-    use monad_eth_types::EthAccount;
     use monad_event_ring::SnapshotEventRing;
     use monad_transaction::TxEnvelope;
-    use monad_triedb_utils::mock_triedb::MockTriedb;
 
     use super::{
         monad_eth_sendRawTransaction, monad_eth_sendRawTransactionSync,
@@ -544,18 +542,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn eth_send_raw_transaction() {
-        let mut triedb = MockTriedb::default();
+    async fn raw_send_methods_reject_the_same_ethereum_submissions() {
         let sender = FixedBytes::<32>::from([1u8; 32]);
-        let signer = PrivateKeySigner::from_bytes(&sender).unwrap();
+        let txpool = EthTxPoolBridgeClient::for_testing();
+        let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
+            "TEST",
+            &monad_exec_events::test_utils::mainnet_30b_15m::snapshot(),
+            None,
+        )
+        .unwrap();
 
-        triedb.set_account(
-            signer.address().0.into(),
-            EthAccount {
-                nonce: 10,
-                ..Default::default()
-            },
-        );
+        let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
 
         let expected_failures = [
             MonadEthSendRawTransactionParams {
@@ -576,80 +573,25 @@ mod tests {
         ];
 
         for (idx, case) in expected_failures.into_iter().enumerate() {
-            assert!(
-                monad_eth_sendRawTransaction(&EthTxPoolBridgeClient::for_testing(), case, 1, true)
-                    .await
-                    .is_err(),
-                "Expected error for case: {:?}",
-                idx + 1
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn eth_send_raw_transaction_sync() {
-        let mut triedb = MockTriedb::default();
-        let sender = FixedBytes::<32>::from([1u8; 32]);
-        let signer = PrivateKeySigner::from_bytes(&sender).unwrap();
-
-        triedb.set_account(
-            signer.address().0.into(),
-            EthAccount {
-                nonce: 10,
-                ..Default::default()
-            },
-        );
-
-        let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
-            "TEST",
-            &monad_exec_events::test_utils::mainnet_30b_15m::snapshot(),
-            None,
-        )
-        .unwrap();
-
-        let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
-
-        // Test the same validation failures as eth_sendRawTransaction
-        // to ensure both methods have consistent validation
-        let expected_failures = [
-            MonadEthSendRawTransactionSyncParams {
-                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 11, 1337)), // invalid chain id
+            let sync_params = MonadEthSendRawTransactionSyncParams {
+                hex_tx: UnformattedData(case.hex_tx.0.clone()),
                 timeout_ms: Some(2000),
-            },
-            MonadEthSendRawTransactionSyncParams {
-                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 1_000, 11, 1)), // intrinsic gas too low
-                timeout_ms: Some(2000),
-            },
-            MonadEthSendRawTransactionSyncParams {
-                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 400_000_000_000, 11, 1)), // gas too high
-                timeout_ms: Some(2000),
-            },
-            MonadEthSendRawTransactionSyncParams {
-                hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 1, 1)), // nonce too low
-                timeout_ms: Some(2000),
-            },
-            MonadEthSendRawTransactionSyncParams {
-                hex_tx: serialize_tx(make_tx(sender, 1000, 12000, 21_000, 11, 1)), // max priority fee too high
-                timeout_ms: Some(2000),
-            },
-        ];
-
-        for (idx, case) in expected_failures.into_iter().enumerate() {
-            assert!(
-                monad_eth_sendRawTransactionSync(
-                    &EthTxPoolBridgeClient::for_testing(),
-                    &event_server_client,
-                    case,
-                    1,
-                    true,
-                    2000,
-                    30000,
-                )
+            };
+            let send_error = monad_eth_sendRawTransaction(&txpool, case, 1, true)
                 .await
-                .is_err(),
-                "Expected error for case: {:?}",
-                idx + 1
-            );
+                .unwrap_err();
+            let sync_error = monad_eth_sendRawTransactionSync(
+                &txpool,
+                &event_server_client,
+                sync_params,
+                1,
+                true,
+                2000,
+                30000,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(sync_error, send_error, "case {}", idx + 1);
         }
     }
 }
