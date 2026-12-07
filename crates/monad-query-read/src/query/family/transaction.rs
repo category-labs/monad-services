@@ -24,7 +24,7 @@ use monad_query_schema::{
 };
 use monad_query_types::{QueryError, QueryResult};
 
-use super::{BlockRelations, QueryFamily, RelationKey};
+use super::{BlockRelations, QueryFamily, RelationKey, TransactionRelations};
 use crate::{bitmap::BitmapFilter, request::QueryEnvelope, FullQueryPageSchema, QueryPageData};
 
 #[derive(Debug, Clone, Default)]
@@ -182,6 +182,13 @@ impl QueryFamily for TxQuery {
 
     fn block_number(tx: &Self::Item) -> u64 {
         tx.block_number
+    }
+
+    fn relations(&self) -> TransactionRelations {
+        TransactionRelations {
+            blocks: self.relations.blocks,
+            transactions: false,
+        }
     }
 
     fn relation_keys(&self, item: &Self::Item) -> Box<[RelationKey]> {

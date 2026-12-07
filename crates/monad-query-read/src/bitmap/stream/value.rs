@@ -20,7 +20,7 @@ use std::{
     task::{Context as TaskContext, Poll},
 };
 
-use futures::{future::LocalBoxFuture, Future};
+use futures::{future::BoxFuture, Future};
 use monad_query_schema::{
     bitmap::{BitmapFilterKey, BitmapFilterValue},
     tables::bitmap::index::{BitmapIndexKey, BitmapIndexValue},
@@ -41,7 +41,7 @@ pin_project! {
         filter: BitmapFilterValue,
         next_page: Option<u64>,
         #[pin]
-        pending: Option<LocalBoxFuture<'a, QueryResult<Option<BitmapIndexValue>>>>,
+        pending: Option<BoxFuture<'a, QueryResult<Option<BitmapIndexValue>>>>,
         done: bool,
         _backends: PhantomData<(&'a BM, SM)>,
     }

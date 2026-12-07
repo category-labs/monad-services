@@ -15,9 +15,27 @@
 
 #![recursion_limit = "256"]
 
+use std::collections::BTreeMap;
+
 use alloy_primitives::{B256, U64};
+use alloy_rlp::Decodable;
+use itertools::izip;
 pub use monad_query_schema::family::StoredTraceQueryItem;
+use monad_query_schema::{
+    family::{Family, StoredBlockQueryItem},
+    tables::{
+        metadata::{
+            block_hash::{MetadataBlockHashKey, MetadataBlockHashValue},
+            family::MetadataFamilyKey,
+        },
+        QueryTables,
+    },
+};
 pub use monad_query_types::QueryResult;
+use monad_query_types::{
+    store::{blob::table::BlobTable, meta::MetaStore},
+    QueryError,
+};
 use serde::Serialize;
 
 pub use self::{
@@ -31,6 +49,16 @@ pub use self::{
         BlockRelations, TransactionRelations,
     },
     request::{QueryBound, QueryEnvelope, QueryOrder},
+};
+use self::{
+    payload::PayloadReader,
+    query::{
+        family::{
+            block::BlockQuery, log::LogQuery, trace::TraceQuery, transaction::TxQuery,
+            transfer::TransferQuery,
+        },
+        QueryExecutionPage, QueryExecutor,
+    },
 };
 
 mod bitmap;
@@ -127,4 +155,182 @@ pub struct BlockRef {
     pub number: U64,
     pub hash: B256,
     pub parent_hash: B256,
+}
+
+pub struct QueryReader<BM, MM, PM, PB, SM>
+where
+    BM: BlobTable,
+    MM: MetaStore,
+    PM: MetaStore,
+    PB: BlobTable,
+    SM: MetaStore,
+{
+    config: QueryReaderConfig,
+    tables: QueryTables<BM, MM, PM, PB, SM>,
+}
+
+impl<BM, MM, PM, PB, SM> QueryReader<BM, MM, PM, PB, SM>
+where
+    BM: BlobTable,
+    MM: MetaStore,
+    PM: MetaStore,
+    PB: BlobTable,
+    SM: MetaStore,
+{
+    pub fn new(config: QueryReaderConfig, tables: QueryTables<BM, MM, PM, PB, SM>) -> Self {
+        Self { config, tables }
+    }
+
+    pub async fn query_blocks(&self, request: BlockQueryRequest) -> QueryResult<QueryPage> {
+        let BlockQueryRequest { envelope, filter } = request;
+
+        let execution = QueryExecutor::new(&self.config, &self.tables, envelope)
+            .await?
+            .execute(&BlockQuery::new(filter))
+            .await?;
+
+        self.page(execution).await
+    }
+
+    pub async fn query_transactions(
+        &self,
+        request: QueryTransactionsRequest,
+    ) -> QueryResult<QueryPage> {
+        let QueryTransactionsRequest {
+            envelope,
+            filter,
+            relations,
+        } = request;
+
+        let execution = QueryExecutor::new(&self.config, &self.tables, envelope)
+            .await?
+            .execute(&TxQuery::new(filter, relations))
+            .await?;
+
+        self.page(execution).await
+    }
+
+    pub async fn query_logs(&self, request: QueryLogsRequest) -> QueryResult<QueryPage> {
+        let QueryLogsRequest {
+            envelope,
+            filter,
+            relations,
+        } = request;
+
+        let execution = QueryExecutor::new(&self.config, &self.tables, envelope)
+            .await?
+            .execute(&LogQuery::new(filter, relations))
+            .await?;
+
+        self.page(execution).await
+    }
+
+    pub async fn query_traces(&self, request: TraceQueryRequest) -> QueryResult<QueryPage> {
+        let TraceQueryRequest {
+            envelope,
+            filter,
+            relations,
+        } = request;
+
+        let execution = QueryExecutor::new(&self.config, &self.tables, envelope)
+            .await?
+            .execute(&TraceQuery::new(filter, relations))
+            .await?;
+
+        self.page(execution).await
+    }
+
+    pub async fn query_transfers(&self, request: TransferQueryRequest) -> QueryResult<QueryPage> {
+        let TransferQueryRequest {
+            envelope,
+            filter,
+            relations,
+        } = request;
+
+        let execution = QueryExecutor::new(&self.config, &self.tables, envelope)
+            .await?
+            .execute(&TransferQuery::new(filter, relations))
+            .await?;
+
+        self.page(execution).await
+    }
+
+    async fn page(&self, execution: QueryExecutionPage) -> QueryResult<QueryPage> {
+        let QueryExecutionPage {
+            indexed_start,
+            from_block: from_height,
+            to_block: to_height,
+            cursor_block: cursor_height,
+            data,
+        } = execution;
+
+        let payload = PayloadReader::new(indexed_start, &self.tables.payload);
+        let mut block_heights = vec![from_height, to_height, cursor_height];
+        block_heights.sort_unstable();
+        block_heights.dedup();
+        let refs = self.block_refs(&payload, &block_heights).await?;
+        let block_ref = |height| {
+            refs.get(&height)
+                .copied()
+                .ok_or(QueryError::MissingData("missing page block reference"))
+        };
+
+        Ok(QueryPage {
+            from_block: block_ref(from_height)?,
+            to_block: block_ref(to_height)?,
+            cursor_block: block_ref(cursor_height)?,
+            data,
+        })
+    }
+
+    async fn block_refs(
+        &self,
+        payload: &PayloadReader<'_, PM, PB>,
+        block_heights: &[u64],
+    ) -> QueryResult<BTreeMap<u64, BlockRef>> {
+        let family_keys = block_heights
+            .iter()
+            .map(|&block_height| MetadataFamilyKey {
+                family: Family::BlockHeader,
+                block_height,
+            })
+            .collect::<Vec<_>>();
+        let hash_keys = block_heights
+            .iter()
+            .map(|&block_height| MetadataBlockHashKey { block_height })
+            .collect::<Vec<_>>();
+        let (families, hashes, payloads) = futures::try_join!(
+            self.tables.metadata.family.get_many(&family_keys),
+            self.tables.metadata.block_hash.get_many(&hash_keys),
+            payload.read_many(Family::BlockHeader, block_heights),
+        )?;
+
+        izip!(block_heights, families, hashes)
+            .map(|(&height, family, hash)| {
+                let family =
+                    family.ok_or(QueryError::MissingData("missing block family metadata"))?;
+                if family.first_primary_id.as_u64() != height {
+                    return Err(QueryError::Corrupted(
+                        "block header ID does not match its height",
+                    ));
+                }
+                let MetadataBlockHashValue(hash) =
+                    hash.ok_or(QueryError::MissingData("missing block hash"))?;
+                let payload = payloads
+                    .get(&height)
+                    .ok_or(QueryError::MissingData("missing block header payload"))?;
+                let header = StoredBlockQueryItem::decode(&mut payload.as_ref())
+                    .map_err(|_| QueryError::Decode("invalid block header"))?
+                    .header;
+                Ok((
+                    height,
+                    BlockRef {
+                        number: U64::from(height),
+                        hash,
+                        parent_hash: header.parent_hash,
+                    },
+                ))
+            })
+            .collect()
+    }
 }
