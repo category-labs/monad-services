@@ -46,6 +46,10 @@ pub(crate) trait QueryFamily {
 
     fn block_number(item: &Self::Item) -> u64;
 
+    fn relations(&self) -> TransactionRelations {
+        TransactionRelations::default()
+    }
+
     fn relation_keys(&self, item: &Self::Item) -> Box<[RelationKey]>;
 
     fn matches(&self, item: &Self::Item) -> bool;

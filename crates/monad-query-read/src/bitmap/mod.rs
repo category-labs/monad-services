@@ -17,6 +17,8 @@ use monad_query_schema::bitmap::BitmapFilterValue;
 
 mod stream;
 
+pub(crate) use self::stream::BitmapCandidateStream;
+
 #[derive(Debug, Clone)]
 pub(crate) enum BitmapFilter {
     Value(BitmapFilterValue),
