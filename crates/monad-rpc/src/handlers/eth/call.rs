@@ -18,13 +18,14 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use alloy_consensus::{Header, SignableTransaction, TxEip1559, TxEip7702, TxEnvelope, TxLegacy};
+use alloy_consensus::{Header, SignableTransaction, TxEip1559, TxEip7702, TxLegacy};
 use alloy_eips::eip7702::SignedAuthorization;
 use alloy_primitives::{Address, Bytes, Signature, TxKind, Uint, B256, U256, U64, U8};
 use alloy_rpc_types::{AccessList, AccessListItem};
 use monad_chain_config::execution_revision::MonadExecutionRevision;
 use monad_ethcall::{overrides::StateOverrideSet, EthCallRequest, EthCallResult, MonadExecutor};
 use monad_rpc_docs::rpc;
+use monad_transaction::TxEnvelope;
 use monad_triedb_utils::triedb_env::{
     BlockKey, FinalizedBlockKey, ProposedBlockKey, Triedb, TriedbPath,
 };
@@ -70,8 +71,134 @@ pub struct CallRequest {
     pub max_fee_per_blob_gas: Option<U256>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blob_versioned_hashes: Option<Vec<U256>>,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "call_type")]
     pub transaction_type: Option<U8>,
+}
+
+mod call_type {
+    use std::{borrow::Cow, fmt};
+
+    use alloy_primitives::U8;
+    use arrayvec::ArrayString;
+    use serde::{
+        de::{Error, IgnoredAny, MapAccess, Visitor},
+        ser::SerializeMap,
+        Deserialize,
+    };
+
+    // Flattened fields from an owned JSON value can expose a temporary key.
+    // Keep a diagnostic preview on the stack until the type is known.
+    enum Key<'de> {
+        Text(Cow<'de, str>),
+        Preview(ArrayString<96>),
+    }
+
+    impl Key<'_> {
+        fn as_str(&self) -> &str {
+            match self {
+                Self::Text(key) => key,
+                Self::Preview(key) => key.as_str(),
+            }
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Key<'de> {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct Field;
+            impl<'de> Visitor<'de> for Field {
+                type Value = Key<'de>;
+
+                fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    out.write_str("a call field name")
+                }
+
+                fn visit_borrowed_str<E: Error>(self, key: &'de str) -> Result<Self::Value, E> {
+                    Ok(Key::Text(Cow::Borrowed(key)))
+                }
+
+                fn visit_string<E: Error>(self, key: String) -> Result<Self::Value, E> {
+                    Ok(Key::Text(Cow::Owned(key)))
+                }
+
+                fn visit_str<E: Error>(self, key: &str) -> Result<Self::Value, E> {
+                    let literal = match key {
+                        "type" => "type",
+                        "maxFeePerGas" => "maxFeePerGas",
+                        "maxPriorityFeePerGas" => "maxPriorityFeePerGas",
+                        _ => {
+                            let mut preview = ArrayString::new();
+                            if preview.try_push_str(key).is_err() {
+                                let end =
+                                    key.floor_char_boundary(preview.capacity() - '…'.len_utf8());
+                                preview.push_str(&key[..end]);
+                                preview.push('…');
+                            }
+                            return Ok(Key::Preview(preview));
+                        }
+                    };
+                    Ok(Key::Text(Cow::Borrowed(literal)))
+                }
+            }
+            d.deserialize_identifier(Field)
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<U8>, D::Error> {
+        struct Fields;
+        impl<'de> Visitor<'de> for Fields {
+            type Value = Option<U8>;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("a call request")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut ty = None;
+                let mut unsupported = None;
+                while let Some(key) = map.next_key::<Key>()? {
+                    match key.as_str() {
+                        "type" => {
+                            if ty.is_some() {
+                                return Err(A::Error::duplicate_field("type"));
+                            }
+                            ty = Some(map.next_value::<Option<U8>>()?);
+                        }
+                        "maxFeePerGas" | "maxPriorityFeePerGas" => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                            unsupported.get_or_insert(key);
+                        }
+                    }
+                }
+                let ty = ty.flatten();
+                if ty == Some(U8::from(monad_transaction::MONAD_TX_TYPE)) {
+                    if let Some(key) = unsupported {
+                        return Err(A::Error::custom(format_args!(
+                            "unsupported native field: {}",
+                            key.as_str()
+                        )));
+                    }
+                }
+                Ok(ty)
+            }
+        }
+        d.deserialize_map(Fields)
+    }
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        ty: &Option<U8>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut map = s.serialize_map(Some(usize::from(ty.is_some())))?;
+        if let Some(ty) = ty {
+            map.serialize_entry("type", ty)?;
+        }
+        map.end()
+    }
 }
 
 impl schemars::JsonSchema for CallRequest {
@@ -107,6 +234,26 @@ impl schemars::JsonSchema for CallRequest {
 }
 
 impl CallRequest {
+    /// Check the caller's native caps before gas filling can reduce them to an effective price.
+    fn validate_native_fee_bounds(&self) -> Result<(), JsonRpcError> {
+        if self.transaction_type == Some(U8::from(monad_transaction::MONAD_TX_TYPE)) {
+            let GasPriceDetails::Eip1559 {
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
+            } = self.gas_price_details
+            else {
+                return Err(JsonRpcError::invalid_params());
+            };
+            for fee in [max_fee_per_gas, max_priority_fee_per_gas]
+                .into_iter()
+                .flatten()
+            {
+                u128::try_from(fee).map_err(|_| JsonRpcError::invalid_params())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn max_fee_per_gas(&self) -> Option<U256> {
         match self.gas_price_details {
             GasPriceDetails::Legacy { gas_price } => Some(gas_price),
@@ -119,6 +266,7 @@ impl CallRequest {
     }
 
     pub fn fill_gas_prices(&mut self, base_fee: U256) -> Result<(), JsonRpcError> {
+        self.validate_native_fee_bounds()?;
         match self.gas_price_details {
             GasPriceDetails::Legacy { gas_price } => {
                 if gas_price < base_fee {
@@ -207,13 +355,14 @@ impl Default for GasPriceDetails {
 impl TryFrom<CallRequest> for TxEnvelope {
     type Error = JsonRpcError;
     fn try_from(call_request: CallRequest) -> Result<Self, JsonRpcError> {
+        call_request.validate_native_fee_bounds()?;
         let CallRequest {
-            from,
+            from: _,
             to,
             gas,
             gas_price_details,
             value,
-            input: CallInput { input, data },
+            input: CallInput { input, data: _ },
             nonce,
             chain_id,
             access_list,
@@ -238,6 +387,50 @@ impl TryFrom<CallRequest> for TxEnvelope {
 
         // default signature as eth_call doesn't require it
         let signature = Signature::new(U256::ZERO, U256::ZERO, false);
+
+        if transaction_type == Some(U8::from(monad_transaction::MONAD_TX_TYPE)) {
+            if authorization_list.is_some()
+                || max_fee_per_blob_gas.is_some()
+                || blob_versioned_hashes.is_some()
+            {
+                return Err(JsonRpcError::invalid_params());
+            }
+            let GasPriceDetails::Eip1559 {
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
+            } = gas_price_details
+            else {
+                return Err(JsonRpcError::invalid_params());
+            };
+            let chain_id = chain_id.unwrap_or_default().to::<u64>();
+            if nonce == u64::MAX {
+                return Err(JsonRpcError::invalid_params());
+            }
+            let max_fee_per_gas = u128::try_from(max_fee_per_gas.unwrap_or_default())
+                .map_err(|_| JsonRpcError::invalid_params())?;
+            let max_priority_fee_per_gas =
+                u128::try_from(max_priority_fee_per_gas.unwrap_or_default())
+                    .map_err(|_| JsonRpcError::invalid_params())?;
+            if max_priority_fee_per_gas > max_fee_per_gas {
+                return Err(JsonRpcError::invalid_params());
+            }
+            if to.is_none() {
+                check_contract_creation_size(Some(&input))?;
+            }
+            return Ok(monad_transaction::TxMonad {
+                chain_id,
+                nonce,
+                gas_limit,
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
+                to: to.map(TxKind::Call).unwrap_or(TxKind::Create),
+                value,
+                input,
+                access_list,
+            }
+            .into_signed(signature)
+            .into());
+        }
 
         match gas_price_details {
             GasPriceDetails::Legacy { gas_price } => {
@@ -1008,7 +1201,7 @@ pub async fn monad_admin_ethCallStatistics(
 mod tests {
     use std::collections::HashMap;
 
-    use alloy_consensus::{Header, TxEnvelope};
+    use alloy_consensus::Header;
     use alloy_primitives::{Address, Bytes, B256, U256};
     use alloy_rpc_types::{AccessList, AccessListItem};
     use monad_chain_config::execution_revision::MonadExecutionRevision;
@@ -1016,6 +1209,7 @@ mod tests {
         overrides::{StateOverrideObject, StateOverrideSet},
         EthCallResult, MonadTracer,
     };
+    use monad_transaction::TxEnvelope;
     use monad_triedb_utils::{
         mock_triedb::MockTriedb,
         triedb_env::{BlockKey, FinalizedBlockKey},
@@ -1797,3 +1991,178 @@ mod tests {
         assert!(result.is_ok());
     }
 }
+
+#[cfg(test)]
+mod native_request_tests {
+    use alloy_consensus::Transaction;
+
+    use super::*;
+
+    fn native_request() -> CallRequest {
+        serde_json::from_value(serde_json::json!({
+            "type": "0x40", "chainId": "0x4eaf", "nonce": "0x0", "gas": "0x5208",
+            "to": "0x0000000000000000000000000000000000000002",
+            "maxFeePerGas": "0xffffffffffffffffffffffffffffffff",
+            "maxPriorityFeePerGas": "0x1", "value": "0x0", "input": "0x"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn unsupported_fields_are_rejected_only_for_native_calls() {
+        let base = serde_json::json!({
+            "chainId": "0x4eaf", "to": "0x1111111111111111111111111111111111111111",
+            "maxFeePerGas": "0x5", "maxPriorityFeePerGas": "0x2",
+            "input": "0x01", "data": "0x01", "accessList": []
+        });
+        for (field, value) in [
+            (
+                "sponsor",
+                serde_json::json!("0x1111111111111111111111111111111111111111"),
+            ),
+            ("payer", serde_json::Value::Null),
+            ("auxiliaryData", serde_json::json!(["0x12"])),
+            ("calls", serde_json::json!([])),
+            ("unknownFeature", serde_json::json!({})),
+        ] {
+            let mut json = base.clone();
+            json[field] = value;
+            for ty in [None, Some("0x2"), Some("0x40")] {
+                if let Some(ty) = ty {
+                    json["type"] = serde_json::json!(ty);
+                }
+                let request = serde_json::from_value::<CallRequest>(json.clone());
+                if ty == Some("0x40") {
+                    let err = request.unwrap_err();
+                    assert!(err.to_string().contains(field), "{err}");
+                } else {
+                    let request = request.unwrap();
+                    let encoded = serde_json::to_value(&request).unwrap();
+                    assert_eq!(encoded.get("type").and_then(|ty| ty.as_str()), ty);
+                    assert!(encoded.get(field).is_none());
+                    assert!(!TxEnvelope::try_from(request).unwrap().is_monad());
+                }
+            }
+        }
+        let mut valid = base;
+        valid["type"] = serde_json::json!("0x40");
+        let mut request: CallRequest = serde_json::from_value(valid).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap()["type"], "0x40");
+        request.fill_gas_prices(U256::ONE).unwrap();
+        assert!(TxEnvelope::try_from(request).unwrap().is_monad());
+    }
+
+    #[test]
+    fn native_extension_errors_are_independent_of_json_field_order() {
+        for input in [
+            r#"{"type":"0x40","futureField":{"nested":[1,2]}}"#,
+            r#"{"futureField":{"nested":[1,2]},"type":"0x40"}"#,
+        ] {
+            let err = serde_json::from_str::<CallRequest>(input).unwrap_err();
+            assert!(err.to_string().contains("futureField"));
+            let ethereum = input.replace("0x40", "0x2");
+            assert!(serde_json::from_str::<CallRequest>(&ethereum).is_ok());
+        }
+        assert!(serde_json::from_str::<CallRequest>(r#"{"type":null,"type":"0x40"}"#).is_err());
+    }
+
+    #[test]
+    fn native_request_retains_type_fee_width_and_optional_access_list_presence() {
+        let request = native_request();
+        let tx = TxEnvelope::try_from(request.clone()).unwrap();
+        assert!(tx.is_monad());
+        assert_eq!(tx.max_fee_per_gas(), u128::MAX);
+        assert!(tx.access_list().is_none());
+        let mut empty = request;
+        empty.access_list = Some(Default::default());
+        let empty_tx = TxEnvelope::try_from(empty).unwrap();
+        assert!(empty_tx.access_list().unwrap().is_empty());
+        assert_ne!(tx.signature_hash(), empty_tx.signature_hash());
+    }
+
+    #[test]
+    fn native_request_conversion_preserves_the_requested_chain_id() {
+        let mut request = native_request();
+        request.chain_id = Some(U64::from(143));
+        assert_eq!(TxEnvelope::try_from(request).unwrap().chain_id(), Some(143));
+    }
+
+    #[test]
+    fn native_request_rejects_unsupported_fields_and_out_of_range_values() {
+        let mut request = native_request();
+        request.authorization_list = Some(vec![]);
+        assert!(TxEnvelope::try_from(request).is_err());
+        let mut request = native_request();
+        request.blob_versioned_hashes = Some(vec![]);
+        assert!(TxEnvelope::try_from(request).is_err());
+        let mut request = native_request();
+        request.gas_price_details = GasPriceDetails::Legacy {
+            gas_price: U256::ONE,
+        };
+        assert!(TxEnvelope::try_from(request).is_err());
+        let mut request = native_request();
+        request.nonce = Some(U64::MAX);
+        assert!(TxEnvelope::try_from(request).is_err());
+        let mut request = native_request();
+        request.gas_price_details = GasPriceDetails::Eip1559 {
+            max_fee_per_gas: Some(U256::MAX),
+            max_priority_fee_per_gas: Some(U256::ONE),
+        };
+        assert!(TxEnvelope::try_from(request).is_err());
+        let mut request = native_request();
+        request.to = None;
+        request.input.input = Some(Bytes::from(vec![
+            1;
+            2 * MonadExecutionRevision::LATEST
+                .execution_chain_params()
+                .max_code_size
+                + 1
+        ]));
+        assert!(TxEnvelope::try_from(request).is_err());
+    }
+
+    #[test]
+    fn native_fee_overflow_is_rejected_before_gas_filling() {
+        for (cap, tip) in [
+            (U256::ONE << 128, U256::ONE),
+            (U256::from(u128::MAX), U256::ONE << 128),
+        ] {
+            let mut request = native_request();
+            request.gas_price_details = GasPriceDetails::Eip1559 {
+                max_fee_per_gas: Some(cap),
+                max_priority_fee_per_gas: Some(tip),
+            };
+            assert_eq!(
+                TxEnvelope::try_from(request.clone()),
+                Err(JsonRpcError::invalid_params())
+            );
+            assert_eq!(
+                request.fill_gas_prices(U256::ONE),
+                Err(JsonRpcError::invalid_params())
+            );
+            assert_eq!(request.max_fee_per_gas(), Some(cap));
+        }
+        let mut request = native_request();
+        request.gas_price_details = GasPriceDetails::Eip1559 {
+            max_fee_per_gas: Some(U256::from(u128::MAX)),
+            max_priority_fee_per_gas: Some(U256::from(u128::MAX)),
+        };
+        request.value = Some(U256::MAX);
+        request.fill_gas_prices(U256::ONE).unwrap();
+        let tx = TxEnvelope::try_from(request).unwrap();
+        assert_eq!(tx.max_fee_per_gas(), u128::MAX);
+        assert_eq!(tx.value(), U256::MAX);
+    }
+
+    #[test]
+    fn native_request_preserves_contract_creation() {
+        let mut request = native_request();
+        request.to = None;
+        let tx = TxEnvelope::try_from(request).unwrap();
+        assert!(tx.is_monad());
+        assert!(tx.is_create());
+    }
+}
+
+#[cfg(test)]
+mod ethereum_rpc_compat;
