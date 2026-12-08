@@ -1201,8 +1201,9 @@ pub async fn monad_admin_ethCallStatistics(
 mod tests {
     use std::collections::HashMap;
 
-    use alloy_consensus::Header;
-    use alloy_primitives::{Address, Bytes, B256, U256};
+    use alloy_consensus::{Header, SignableTransaction, TxEip1559, TxEip7702, TxLegacy};
+    use alloy_eips::Encodable2718;
+    use alloy_primitives::{Address, Bytes, Signature, TxKind, Uint, B256, U256};
     use alloy_rpc_types::{AccessList, AccessListItem};
     use monad_chain_config::execution_revision::MonadExecutionRevision;
     use monad_ethcall::{
@@ -1215,9 +1216,12 @@ mod tests {
         triedb_env::{BlockKey, FinalizedBlockKey},
     };
     use monad_types::SeqNum;
-    use serde_json::{from_str, json};
+    use serde_json::{from_str, json, Value};
 
-    use super::{check_value_transfer_balance, fill_gas_params, CallRequest, GasPriceDetails};
+    use super::{
+        check_contract_creation_size, check_value_transfer_balance, fill_gas_params, CallRequest,
+        GasPriceDetails,
+    };
     use crate::{
         handlers::{
             debug::{Tracer, TracerConfig, TracerDescriptor, TracerObject},
@@ -1990,6 +1994,231 @@ mod tests {
         let result: Result<TxEnvelope, _> = call_request.try_into();
         assert!(result.is_ok());
     }
+
+    // Frozen Ethereum call conversion from monad-bft e844f6086acac664f4bd2a8ffcc99f3b5ce4b9af.
+    fn frozen_ethereum_conversion(
+        call_request: CallRequest,
+    ) -> Result<alloy_consensus::TxEnvelope, JsonRpcError> {
+        let CallRequest {
+            from: _,
+            to,
+            gas,
+            gas_price_details,
+            value,
+            input: CallInput { input, data: _ },
+            nonce,
+            chain_id,
+            access_list,
+            authorization_list,
+            max_fee_per_blob_gas: _,
+            blob_versioned_hashes: _,
+            transaction_type: _,
+        } = call_request;
+
+        let nonce = nonce
+            .unwrap_or_default()
+            .try_into()
+            .map_err(|_| JsonRpcError::invalid_params())?;
+
+        let gas_limit = gas
+            .unwrap_or(Uint::from(u64::MAX))
+            .try_into()
+            .map_err(|_| JsonRpcError::invalid_params())?;
+
+        let value = value.unwrap_or_default();
+        let input = input.unwrap_or_default();
+
+        // default signature as eth_call doesn't require it
+        let signature = Signature::new(U256::ZERO, U256::ZERO, false);
+
+        match gas_price_details {
+            GasPriceDetails::Legacy { gas_price } => {
+                let transaction = TxLegacy {
+                    chain_id: chain_id
+                        .map(|id| id.try_into())
+                        .transpose()
+                        .map_err(|_| JsonRpcError::invalid_params())?,
+                    nonce,
+                    gas_price: gas_price
+                        .try_into()
+                        .map_err(|_| JsonRpcError::invalid_params())?,
+                    gas_limit,
+                    to: if let Some(to) = to {
+                        TxKind::Call(to)
+                    } else {
+                        // EIP-3860
+                        check_contract_creation_size(Some(&input))?;
+                        TxKind::Create
+                    },
+                    value,
+                    input,
+                };
+
+                Ok(transaction.into_signed(signature).into())
+            }
+            GasPriceDetails::Eip1559 {
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
+            } => {
+                let chain_id = chain_id
+                    .unwrap_or_default()
+                    .try_into()
+                    .map_err(|_| JsonRpcError::invalid_params())?;
+
+                let max_fee_per_gas = max_fee_per_gas
+                    .unwrap_or_default()
+                    .try_into()
+                    .map_err(|_| JsonRpcError::invalid_params())?;
+
+                let max_priority_fee_per_gas = max_priority_fee_per_gas
+                    .unwrap_or_default()
+                    .try_into()
+                    .map_err(|_| JsonRpcError::invalid_params())?;
+
+                let access_list = access_list.unwrap_or_default();
+
+                if let Some(authorization_list) = authorization_list {
+                    let transaction = TxEip7702 {
+                        chain_id,
+                        nonce,
+                        gas_limit,
+                        max_fee_per_gas,
+                        max_priority_fee_per_gas,
+                        to: to.ok_or(JsonRpcError::invalid_params())?,
+                        value,
+                        access_list,
+                        authorization_list,
+                        input,
+                    };
+
+                    Ok(transaction.into_signed(signature).into())
+                } else {
+                    let transaction = TxEip1559 {
+                        chain_id,
+                        nonce,
+                        gas_limit,
+                        max_fee_per_gas,
+                        max_priority_fee_per_gas,
+                        value,
+                        to: if let Some(to) = to {
+                            TxKind::Call(to)
+                        } else {
+                            // EIP-3860
+                            check_contract_creation_size(Some(&input))?;
+                            TxKind::Create
+                        },
+                        access_list,
+                        input,
+                    };
+
+                    Ok(transaction.into_signed(signature).into())
+                }
+            }
+        }
+    }
+
+    fn assert_same_conversion(value: Value) {
+        let request: CallRequest = serde_json::from_value(value.clone()).unwrap();
+        let expected = frozen_ethereum_conversion(request.clone()).map(|tx| tx.encoded_2718());
+        let actual = TxEnvelope::try_from(request).map(|tx| tx.encoded_2718());
+        assert_eq!(actual, expected, "request: {value}");
+    }
+
+    #[test]
+    fn ethereum_simulation_conversion_matches_master() {
+        let to = "0x1111111111111111111111111111111111111111";
+        let access_list = json!([{"address": to, "storageKeys": [format!("{:#x}", B256::ZERO)]}]);
+        let authorization = alloy_eips::eip7702::Authorization {
+            chain_id: U256::from(20143),
+            address: to.parse().unwrap(),
+            nonce: 3,
+        }
+        .into_signed(Signature::new(U256::ONE, U256::ONE, false));
+        // Master infers Ethereum encoding from fee/auth fields, including for an
+        // explicit type. Preserve that existing behavior outside the new 0x40 arm.
+        for transaction_type in [
+            None,
+            Some("0x0"),
+            Some("0x1"),
+            Some("0x2"),
+            Some("0x3"),
+            Some("0x4"),
+            Some("0x7f"),
+        ] {
+            for legacy in [false, true] {
+                for destination in [None, Some(to)] {
+                    for access in [None, Some(json!([])), Some(access_list.clone())] {
+                        for auth in [None, Some(json!([])), Some(json!([authorization]))] {
+                            let mut request = json!({
+                                "chainId": "0x4eaf", "nonce": "0x7", "gas": "0x186a0",
+                                "value": "0x1", "input": "0x0001ff",
+                            });
+                            if let Some(ty) = transaction_type {
+                                request["type"] = json!(ty);
+                            }
+                            if let Some(to) = destination {
+                                request["to"] = json!(to);
+                            }
+                            if let Some(access) = &access {
+                                request["accessList"] = access.clone();
+                            }
+                            if let Some(auth) = auth {
+                                request["authorizationList"] = auth;
+                            }
+                            if legacy {
+                                request["gasPrice"] = json!("0xc8");
+                            } else {
+                                request["maxFeePerGas"] = json!("0xc8");
+                                request["maxPriorityFeePerGas"] = json!("0x3");
+                            }
+                            assert_same_conversion(request);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ethereum_simulation_defaults_widths_and_errors_match_master() {
+        assert_same_conversion(json!({}));
+        assert_same_conversion(json!({"gasPrice": "0x0"}));
+        let base = json!({"type": "0x2", "to": "0x1111111111111111111111111111111111111111"});
+        for (key, value) in [
+            ("gas", json!("0x0")),
+            ("gas", json!(format!("{:#x}", u64::MAX))),
+            ("gas", json!(format!("{:#x}", U256::ONE << 64))),
+            ("nonce", json!(format!("{:#x}", u64::MAX))),
+            ("chainId", json!(format!("{:#x}", u64::MAX))),
+            ("value", json!(format!("{:#x}", U256::MAX))),
+            ("maxFeePerGas", json!(format!("{:#x}", u128::MAX))),
+            ("maxFeePerGas", json!(format!("{:#x}", U256::ONE << 128))),
+            (
+                "maxPriorityFeePerGas",
+                json!(format!("{:#x}", U256::ONE << 128)),
+            ),
+            ("gasPrice", json!(format!("{:#x}", u128::MAX))),
+            ("gasPrice", json!(format!("{:#x}", U256::ONE << 128))),
+            ("maxFeePerBlobGas", json!("0x1")),
+            (
+                "blobVersionedHashes",
+                json!([format!("{:#x}", B256::repeat_byte(1))]),
+            ),
+        ] {
+            let mut request = base.clone();
+            request[key] = value;
+            assert_same_conversion(request);
+        }
+        let limit = 2 * MonadExecutionRevision::LATEST
+            .execution_chain_params()
+            .max_code_size;
+        for size in [limit, limit + 1] {
+            assert_same_conversion(
+                json!({"gasPrice": "0x1", "input": format!("0x{}", "00".repeat(size))}),
+            );
+            assert_same_conversion(json!({"input": format!("0x{}", "00".repeat(size))}));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2203,6 +2432,3 @@ mod native_request_tests {
         assert!(tx.is_create());
     }
 }
-
-#[cfg(test)]
-mod ethereum_rpc_compat;
