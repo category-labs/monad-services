@@ -4783,7 +4783,7 @@ dependencies = [
 [[package]]
 name = "monad-bls"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-rlp",
  "bitvec",
@@ -4799,7 +4799,7 @@ dependencies = [
 [[package]]
 name = "monad-build"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=22762aab7531d543cde848d3e2c5f9738d6585c2#22762aab7531d543cde848d3e2c5f9738d6585c2"
+source = "git+https://github.com/category-labs/monad?rev=078f36d71e5953fcffb9a8d977852b09cb7c2e19#078f36d71e5953fcffb9a8d977852b09cb7c2e19"
 dependencies = [
  "bindgen 0.71.1",
  "cargo_metadata",
@@ -4810,7 +4810,7 @@ dependencies = [
 [[package]]
 name = "monad-chain-config"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "monad-eth-types",
  "monad-types",
@@ -4822,7 +4822,7 @@ dependencies = [
 [[package]]
 name = "monad-compress"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "brotli",
  "bytes",
@@ -4834,7 +4834,7 @@ dependencies = [
 [[package]]
 name = "monad-consensus"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-rlp",
  "lru 0.16.3",
@@ -4850,7 +4850,7 @@ dependencies = [
 [[package]]
 name = "monad-consensus-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
@@ -4872,7 +4872,7 @@ dependencies = [
 [[package]]
 name = "monad-crypto"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-rlp",
  "blake3",
@@ -4885,7 +4885,7 @@ dependencies = [
 [[package]]
 name = "monad-cxx"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=22762aab7531d543cde848d3e2c5f9738d6585c2#22762aab7531d543cde848d3e2c5f9738d6585c2"
+source = "git+https://github.com/category-labs/monad?rev=078f36d71e5953fcffb9a8d977852b09cb7c2e19#078f36d71e5953fcffb9a8d977852b09cb7c2e19"
 dependencies = [
  "monad-build",
  "tracing",
@@ -4894,7 +4894,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-block-policy"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -4918,7 +4918,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-testutil"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -4943,7 +4943,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-txpool-ipc"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-rlp",
  "bincode",
@@ -4958,7 +4958,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-txpool-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
@@ -4970,7 +4970,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -4986,7 +4986,7 @@ dependencies = [
 [[package]]
 name = "monad-ethcall"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=22762aab7531d543cde848d3e2c5f9738d6585c2#22762aab7531d543cde848d3e2c5f9738d6585c2"
+source = "git+https://github.com/category-labs/monad?rev=078f36d71e5953fcffb9a8d977852b09cb7c2e19#078f36d71e5953fcffb9a8d977852b09cb7c2e19"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -5005,7 +5005,7 @@ dependencies = [
 [[package]]
 name = "monad-event-ring"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=22762aab7531d543cde848d3e2c5f9738d6585c2#22762aab7531d543cde848d3e2c5f9738d6585c2"
+source = "git+https://github.com/category-labs/monad?rev=078f36d71e5953fcffb9a8d977852b09cb7c2e19#078f36d71e5953fcffb9a8d977852b09cb7c2e19"
 dependencies = [
  "build-rs",
  "libc",
@@ -5015,7 +5015,7 @@ dependencies = [
 [[package]]
 name = "monad-exec-events"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=22762aab7531d543cde848d3e2c5f9738d6585c2#22762aab7531d543cde848d3e2c5f9738d6585c2"
+source = "git+https://github.com/category-labs/monad?rev=078f36d71e5953fcffb9a8d977852b09cb7c2e19#078f36d71e5953fcffb9a8d977852b09cb7c2e19"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -5034,7 +5034,7 @@ dependencies = [
 [[package]]
 name = "monad-execution-state-read"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5051,7 +5051,7 @@ dependencies = [
 [[package]]
 name = "monad-executor"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "bytes",
  "hdrhistogram",
@@ -5063,7 +5063,7 @@ dependencies = [
 [[package]]
 name = "monad-metrics"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "actix-web",
  "clap",
@@ -5080,7 +5080,7 @@ dependencies = [
 [[package]]
 name = "monad-node-config"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-primitives",
  "monad-bls",
@@ -5097,7 +5097,7 @@ dependencies = [
 [[package]]
 name = "monad-peer-score"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "humantime",
  "lru 0.16.3",
@@ -5109,7 +5109,7 @@ dependencies = [
 [[package]]
 name = "monad-pprof"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "actix-server",
  "actix-web",
@@ -5318,7 +5318,7 @@ dependencies = [
 [[package]]
 name = "monad-secp"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5339,7 +5339,7 @@ dependencies = [
 [[package]]
 name = "monad-system-calls"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5360,7 +5360,7 @@ dependencies = [
 [[package]]
 name = "monad-testutil"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-rlp",
  "monad-consensus",
@@ -5375,7 +5375,7 @@ dependencies = [
 [[package]]
 name = "monad-tfm"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-primitives",
 ]
@@ -5383,7 +5383,7 @@ dependencies = [
 [[package]]
 name = "monad-tracing-timing"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "opentelemetry",
  "quanta",
@@ -5394,7 +5394,7 @@ dependencies = [
 [[package]]
 name = "monad-transaction"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=22762aab7531d543cde848d3e2c5f9738d6585c2#22762aab7531d543cde848d3e2c5f9738d6585c2"
+source = "git+https://github.com/category-labs/monad?rev=078f36d71e5953fcffb9a8d977852b09cb7c2e19#078f36d71e5953fcffb9a8d977852b09cb7c2e19"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -5410,7 +5410,7 @@ dependencies = [
 [[package]]
 name = "monad-triedb"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=22762aab7531d543cde848d3e2c5f9738d6585c2#22762aab7531d543cde848d3e2c5f9738d6585c2"
+source = "git+https://github.com/category-labs/monad?rev=078f36d71e5953fcffb9a8d977852b09cb7c2e19#078f36d71e5953fcffb9a8d977852b09cb7c2e19"
 dependencies = [
  "futures",
  "monad-build",
@@ -5421,7 +5421,7 @@ dependencies = [
 [[package]]
 name = "monad-triedb-utils"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5443,7 +5443,7 @@ dependencies = [
 [[package]]
 name = "monad-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
@@ -5459,7 +5459,7 @@ dependencies = [
 [[package]]
 name = "monad-validator"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
@@ -5477,7 +5477,7 @@ dependencies = [
 [[package]]
 name = "monad-version"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=6972ee9fefe3a093dd66aadaf2ee628eba7629d5#6972ee9fefe3a093dd66aadaf2ee628eba7629d5"
+source = "git+https://github.com/category-labs/monad-bft?rev=876d376ffc75bc023c3f1da76d97db27473f4672#876d376ffc75bc023c3f1da76d97db27473f4672"
 
 [[package]]
 name = "mongocrypt"
