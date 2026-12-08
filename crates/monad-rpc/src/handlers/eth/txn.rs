@@ -481,6 +481,17 @@ mod tests {
         transaction.into_signed(signature).into()
     }
 
+    fn rlp_list(payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        alloy_rlp::Header {
+            list: true,
+            payload_length: payload.len(),
+        }
+        .encode(&mut out);
+        out.extend_from_slice(payload);
+        out
+    }
+
     #[test]
     fn native_submission_returns_canonical_identity_and_rejects_other_framing() {
         use alloy_primitives::keccak256;
@@ -512,22 +523,12 @@ mod tests {
         let mut features = alloy_rlp::Header::decode_bytes(&mut body, true)
             .unwrap()
             .to_vec();
-        let list = |payload: &[u8]| {
-            let mut out = Vec::new();
-            alloy_rlp::Header {
-                list: true,
-                payload_length: payload.len(),
-            }
-            .encode(&mut out);
-            out.extend_from_slice(payload);
-            out
-        };
         features.extend_from_slice(&[0xc2, 0x21, 0xc0]);
         let mut fields = alloy_rlp::encode(chain);
-        fields.extend_from_slice(&list(&features));
+        fields.extend_from_slice(&rlp_list(&features));
         fields.push(0xc0);
         let mut unsupported = vec![0x40];
-        unsupported.extend_from_slice(&list(&fields));
+        unsupported.extend_from_slice(&rlp_list(&fields));
         assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32010);
         unsupported.push(0);
         assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32602);
@@ -539,6 +540,71 @@ mod tests {
         assert!(decode(&signed.encoded_2718(), 20143).is_err());
         assert!(decode(&submitted, 143).is_err());
         assert!(decode(&[submitted, vec![0xc0]].concat(), 20143).is_err());
+    }
+
+    #[test]
+    fn native_submission_classifies_features_for_both_raw_send_methods() {
+        use crate::types::jsonrpc::{ErrorCode, JsonRpcError};
+
+        fn submission(call_keys: &[u8], extra: Option<u8>, with_aux: bool) -> Vec<u8> {
+            let call: Vec<_> = call_keys
+                .iter()
+                .flat_map(|&key| rlp_list(&[key, 0x80]))
+                .collect();
+            let mut features = vec![
+                (1, alloy_rlp::encode(0u64)),
+                (2, alloy_rlp::encode(21_000u64)),
+                (3, rlp_list(&call)),
+                (6, rlp_list(&[0x80, 1, 1])), // parity, r, s
+                (7, rlp_list(&[0x80, 1])),    // priority and max fee
+            ];
+            if let Some(key) = extra {
+                features.push((key, rlp_list(&[])));
+                features.sort_by_key(|(key, _)| *key);
+            }
+            let features: Vec<_> = features
+                .into_iter()
+                .flat_map(|(key, value)| rlp_list(&[vec![key], value].concat()))
+                .collect();
+            let witness = if with_aux {
+                rlp_list(&[1, 0x12])
+            } else {
+                Vec::new()
+            };
+            let body = [vec![1], rlp_list(&features), rlp_list(&witness)].concat();
+            [vec![monad_transaction::MONAD_TX_TYPE], rlp_list(&body)].concat()
+        }
+
+        let call = &[0x08, 0x09, 0x0a][..];
+        let partial = &[0x08][..];
+        assert!(super::validate_and_decode_tx(
+            &submission(call, None, false),
+            1,
+            true,
+            JsonRpcError::txn_decode_error
+        )
+        .is_ok());
+        let sync_error = || JsonRpcError::new(ErrorCode::TransactionUnready);
+        for (fields, extra, with_aux, async_code, sync_code) in [
+            (call, Some(0x05), false, -32010, -32010),
+            (call, Some(0x0d), false, -32010, -32010),
+            (partial, Some(0x0b), false, -32010, -32010),
+            (partial, Some(0x21), true, -32010, -32010),
+            (partial, None, false, -32602, 5),
+            (call, None, true, -32602, 5),
+            (&[0x01, 0x02, 0x03][..], None, false, -32602, 5),
+        ] {
+            let raw = submission(fields, extra, with_aux);
+            let async_err =
+                super::validate_and_decode_tx(&raw, 1, true, JsonRpcError::txn_decode_error)
+                    .unwrap_err();
+            let sync_err = super::validate_and_decode_tx(&raw, 1, true, sync_error).unwrap_err();
+            assert_eq!(
+                (async_err.code, sync_err.code),
+                (async_code, sync_code),
+                "call {fields:?}, feature {extra:?}, auxiliary {with_aux}"
+            );
+        }
     }
 
     #[tokio::test]

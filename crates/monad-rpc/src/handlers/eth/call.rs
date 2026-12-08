@@ -2064,6 +2064,46 @@ mod native_request_tests {
             assert!(serde_json::from_str::<CallRequest>(&ethereum).is_ok());
         }
         assert!(serde_json::from_str::<CallRequest>(r#"{"type":null,"type":"0x40"}"#).is_err());
+
+        let escaped =
+            r#"{"\u0074ype":"0x40","maxFee\u0050erGas":"0x5","maxPriorityFee\u0050erGas":"0x2"}"#;
+        let request: CallRequest = serde_json::from_str(escaped).unwrap();
+        assert_eq!(request.transaction_type, Some(U8::from(0x40)));
+        let GasPriceDetails::Eip1559 {
+            max_fee_per_gas,
+            max_priority_fee_per_gas,
+        } = request.gas_price_details
+        else {
+            panic!("expected EIP-1559 fee fields")
+        };
+        assert_eq!(max_fee_per_gas, Some(U256::from(5)));
+        assert_eq!(max_priority_fee_per_gas, Some(U256::from(2)));
+
+        // Byte 93 is in the middle of a two-byte character.
+        let escaped = format!(r#"{{"type":"0x40","\u0061b{}":0}}"#, "é".repeat(60));
+        let err = serde_json::from_str::<CallRequest>(&escaped)
+            .unwrap_err()
+            .to_string();
+        let message = err.split(" at line ").next().unwrap();
+        assert_eq!(
+            message,
+            format!("unsupported native field: ab{}…", "é".repeat(45))
+        );
+
+        for input in [
+            r#"{"type":"0x40","gasPrice":"0x1"}"#,
+            r#"{"type":"0x40","gasPrice":null}"#,
+        ] {
+            let err = serde_json::from_str::<CallRequest>(input).unwrap_err();
+            assert!(err
+                .to_string()
+                .contains("unsupported native field: gasPrice"));
+        }
+        let legacy =
+            serde_json::from_str::<CallRequest>(r#"{"type":"0x0","gasPrice":"0x1"}"#).unwrap();
+        assert!(
+            matches!(legacy.gas_price_details, GasPriceDetails::Legacy { gas_price } if gas_price == U256::ONE)
+        );
     }
 
     #[test]
