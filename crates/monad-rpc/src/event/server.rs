@@ -366,11 +366,7 @@ mod test {
             assert!(!str.contains("RawValue"));
             assert!(!str.contains("$serde_json::private::RawValue"));
 
-            // Object member order is not part of the RPC contract.
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&str).unwrap(),
-                serde_json::from_str::<serde_json::Value>(json).unwrap()
-            );
+            assert_eq!(str, json);
 
             let _: E = serde_json::from_str(&str).unwrap();
         }
