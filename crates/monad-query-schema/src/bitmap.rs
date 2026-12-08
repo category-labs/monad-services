@@ -42,24 +42,26 @@ pub enum BitmapFilterValue {
 
 impl BitmapFilterValue {
     pub fn encode(&self) -> Box<[u8]> {
-        let mut bytes = Vec::new();
-
-        let tag: u8 = BitmapFilterValueDiscriminants::from(self).into();
+        let (tag, body) = self.encoded_parts();
+        let mut bytes = Vec::with_capacity(1 + body.len());
         bytes.push(tag);
+        bytes.extend_from_slice(body);
+        bytes.into_boxed_slice()
+    }
 
-        match self {
+    pub(crate) fn encoded_parts(&self) -> (u8, &[u8]) {
+        let body = match self {
             Self::Address(value) | Self::From(value) | Self::To(value) | Self::Miner(value) => {
-                bytes.extend_from_slice(value.as_slice())
+                value.as_slice()
             }
-            Self::HasTransfer | Self::TopLevel => {}
-            Self::Selector(value) => bytes.extend_from_slice(value),
+            Self::HasTransfer | Self::TopLevel => &[],
+            Self::Selector(value) => value,
             Self::Topic0(value)
             | Self::Topic1(value)
             | Self::Topic2(value)
-            | Self::Topic3(value) => bytes.extend_from_slice(value.as_slice()),
-        }
-
-        bytes.into_boxed_slice()
+            | Self::Topic3(value) => value.as_slice(),
+        };
+        (BitmapFilterValueDiscriminants::from(self).into(), body)
     }
 
     pub fn decode(bytes: &[u8]) -> QueryResult<Self> {

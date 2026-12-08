@@ -34,12 +34,12 @@ pub struct BitmapIndexKey {
 
 impl TableKey for BitmapIndexKey {
     fn encode(&self) -> Box<[u8]> {
-        let filter = self.filter.value.encode();
-
-        let mut bytes = Vec::with_capacity(1 + filter.len() + 8);
+        let (tag, body) = self.filter.value.encoded_parts();
+        let mut bytes = Vec::with_capacity(2 + body.len() + 8);
 
         bytes.push(self.family.into());
-        bytes.extend_from_slice(&filter);
+        bytes.push(tag);
+        bytes.extend_from_slice(body);
         bytes.extend_from_slice(&self.page.to_be_bytes());
 
         bytes.into_boxed_slice()
@@ -74,7 +74,7 @@ impl BitmapIndexValue {
 
 impl TableValue for BitmapIndexValue {
     fn encode(&self) -> Box<[u8]> {
-        let mut bytes = Vec::with_capacity(16);
+        let mut bytes = Vec::with_capacity(16 + self.bitmap.serialized_size());
 
         bytes.extend_from_slice(&self.id_start.as_u64().to_be_bytes());
         bytes.extend_from_slice(&self.id_end.as_u64().to_be_bytes());

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::cell::RefCell;
+
 use bytes::Bytes;
 use monad_query_types::{
     store::blob::table::{TableKey, TableValue},
@@ -83,15 +85,23 @@ pub struct PayloadItem {
 
 const MAX_PAYLOAD_SIZE: usize = 128 * 1024 * 1024;
 
+thread_local! {
+    static COMPRESSOR: RefCell<zstd::bulk::Compressor<'static>> =
+        RefCell::new(zstd::bulk::Compressor::new(3).expect("zstd compressor"));
+}
+
 impl TableValue for PayloadItem {
     fn encode(&self) -> Box<[u8]> {
         assert!(
             self.bytes.len() <= MAX_PAYLOAD_SIZE,
             "payload exceeds 128 MiB limit"
         );
-        zstd::bulk::compress(&self.bytes, 3)
-            .expect("zstd compression")
-            .into_boxed_slice()
+        COMPRESSOR.with_borrow_mut(|compressor| {
+            compressor
+                .compress(&self.bytes)
+                .expect("zstd compression")
+                .into_boxed_slice()
+        })
     }
 
     fn decode(bytes: Bytes) -> QueryResult<Self> {

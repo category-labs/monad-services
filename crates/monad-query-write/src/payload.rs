@@ -15,7 +15,7 @@
 
 use std::{collections::BTreeMap, time::Instant};
 
-use alloy_rlp::{encode, Encodable};
+use alloy_rlp::Encodable;
 use futures::future::LocalBoxFuture;
 use monad_query_schema::{
     family::Family,
@@ -29,10 +29,7 @@ use monad_query_schema::{
 };
 use monad_query_types::{
     store::{
-        blob::{
-            partition::{PartitionSchemaBlobTable, PartitionedBlobTable},
-            table::BlobTable,
-        },
+        blob::partition::PartitionedBlobTable,
         meta::{
             table::{MetaTable, MetaTablePut},
             MetaStore,
@@ -45,14 +42,14 @@ use strum::IntoEnumIterator;
 use crate::{AssignedBlock, FlushBatch};
 
 pub(crate) fn flush<'a, M, B>(
-    payload: &'a PartitionSchemaBlobTable<B, PayloadKey, PayloadItem>,
+    payload: &'a B,
     location: &'a MetaTable<M, PayloadLocationSchema>,
     committed_state: &'a StateIndex,
     batch: &'a FlushBatch<'_>,
 ) -> LocalBoxFuture<'a, QueryResult<()>>
 where
     M: MetaStore,
-    B: BlobTable,
+    B: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
     Box::pin(async move {
         let mut family_locations = Vec::new();
@@ -186,9 +183,14 @@ fn encode_items<T: Encodable>(
     rows.enumerate().map(move |(offset, row)| {
         let id = PrimaryId::new(first.as_u64() + offset as u64);
         let key = PayloadKey::from_id(family, id.as_u64());
+
+        let mut bytes = Vec::new();
+        row.encode(&mut bytes);
+
         let item = PayloadItem {
-            bytes: encode(row).into(),
+            bytes: bytes.into(),
         };
+
         (key, item, id)
     })
 }

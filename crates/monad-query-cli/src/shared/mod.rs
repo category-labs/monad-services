@@ -16,11 +16,17 @@
 use std::future::Future;
 
 use eyre::{Result, WrapErr};
-use monad_query_schema::tables::QueryTables;
+use monad_query_schema::tables::{
+    payload::{
+        payload::{PayloadItem, PayloadKey},
+        PAYLOAD_TABLE,
+    },
+    QueryTables,
+};
 use monad_query_store::{
     blob::{
-        fs::FsBlobStore, in_memory::InMemoryBlobStore, rocksdb::RocksDbBlobStore, s3::S3BlobStore,
-        BlobStoreBackend,
+        fs::FsBlobStore, in_memory::InMemoryBlobStore, partition::PartitionSchemaBlobTable,
+        rocksdb::RocksDbBlobStore, s3::S3BlobStore, BlobStoreBackend,
     },
     meta::{
         in_memory::InMemoryMetaStore,
@@ -28,7 +34,7 @@ use monad_query_store::{
         MetaStoreBackend,
     },
 };
-use monad_query_types::store::blob::table::CodecBlobTable;
+use monad_query_types::store::blob::table::{BlobTable as _, CodecBlobTable};
 
 use self::config::{
     MonadQueryServiceBlobStorageConfig, MonadQueryServiceMetadataStorageConfig,
@@ -37,11 +43,14 @@ use self::config::{
 
 pub(crate) mod config;
 
+pub(crate) type PayloadTable =
+    PartitionSchemaBlobTable<CodecBlobTable<BlobStoreBackend>, PayloadKey, PayloadItem>;
+
 pub(crate) type Tables = QueryTables<
     CodecBlobTable<BlobStoreBackend>,
     MetaStoreBackend,
     MetaStoreBackend,
-    CodecBlobTable<BlobStoreBackend>,
+    PayloadTable,
     MetaStoreBackend,
 >;
 
@@ -99,7 +108,7 @@ pub(crate) async fn open_tables(
         || blob.clone(),
         || metadata.clone(),
         || metadata.clone(),
-        || blob.clone(),
+        || PartitionSchemaBlobTable::new(CodecBlobTable::new(PAYLOAD_TABLE, blob.clone())),
         || metadata.clone(),
         || metadata.clone(),
     ))

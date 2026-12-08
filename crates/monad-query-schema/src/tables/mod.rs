@@ -14,13 +14,17 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use monad_query_types::{
-    store::{blob::table::BlobTable, meta::MetaStore},
+    store::{
+        blob::{partition::PartitionedBlobTable, table::BlobTable},
+        meta::MetaStore,
+    },
     QueryResult,
 };
 
 use self::{
     bitmap::BitmapTables, metadata::MetadataTables, payload::PayloadTables, state::StateTables,
 };
+use crate::tables::payload::payload::{PayloadItem, PayloadKey};
 
 pub mod bitmap;
 pub mod metadata;
@@ -32,7 +36,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
     SM: MetaStore,
 {
     pub bitmap: BitmapTables<BM, MM>,
@@ -46,14 +50,14 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
     SM: MetaStore,
 {
     pub fn new(
         bitmap_index: impl FnOnce() -> BM::Config,
         metadata_block_hash: impl FnOnce() -> MM,
         metadata_family: impl Fn() -> MM,
-        payload: impl Fn() -> PB::Config,
+        payload: impl Fn() -> PB,
         payload_location: impl Fn() -> PM,
         state: impl FnOnce() -> SM,
     ) -> Self {

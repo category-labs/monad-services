@@ -13,12 +13,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{collections::BTreeMap, future::Future, hash::Hash, marker::PhantomData};
+use std::{collections::BTreeMap, future::Future, hash::Hash};
 
-use bytes::Bytes;
 use itertools::Itertools;
 
-use super::table::{BlobTable, BlobTablePutBatch, TableKey, TableValue};
+use super::table::{TableKey, TableValue};
 use crate::{QueryError, QueryResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,107 +77,5 @@ pub trait PartitionedBlobTable: Send + Sync {
             }
             Ok(ends)
         }
-    }
-}
-
-pub struct PartitionSchemaBlobTable<T, K, V>
-where
-    T: BlobTable,
-    K: TableKey,
-    V: TableValue,
-{
-    table: T,
-    _phantom: PhantomData<(K, V)>,
-}
-
-impl<T, K, V> PartitionSchemaBlobTable<T, K, V>
-where
-    T: BlobTable,
-    K: TableKey,
-    V: TableValue,
-{
-    pub fn new(table: T) -> Self {
-        Self {
-            table,
-            _phantom: PhantomData,
-        }
-    }
-
-    async fn prepare_append(
-        &self,
-        key: K,
-        committed_end: u64,
-        items: Box<[V]>,
-    ) -> QueryResult<(K, Bytes, Box<[u64]>)> {
-        let mut bytes = self
-            .table
-            .get::<_, Bytes>(&key)
-            .await?
-            .map(|value| value.to_vec())
-            .unwrap_or_default();
-        let committed_end = usize::try_from(committed_end)
-            .map_err(|_| QueryError::Decode("committed payload offset overflows usize"))?;
-        if committed_end > bytes.len() {
-            return Err(QueryError::Decode("committed payload exceeds blob length"));
-        }
-        bytes.truncate(committed_end);
-
-        let mut ends = Vec::with_capacity(items.len());
-        for item in items {
-            bytes.extend_from_slice(&item.encode());
-            ends.push(bytes.len() as u64);
-        }
-        Ok((key, Bytes::from(bytes), ends.into_boxed_slice()))
-    }
-}
-
-impl<T, K, V> PartitionedBlobTable for PartitionSchemaBlobTable<T, K, V>
-where
-    T: BlobTable,
-    K: TableKey + Clone + Eq + Hash + Ord + Send + Sync,
-    V: TableValue,
-{
-    type Key = K;
-    type Item = V;
-
-    async fn get_many(
-        &self,
-        key: &K,
-        boundaries: &PartitionItemBoundaries,
-    ) -> QueryResult<Option<Box<[V]>>> {
-        let (start, end) = boundaries.range();
-        let Some(bytes) = self.table.get_range::<_, Bytes>(key, start, end).await? else {
-            return Ok(None);
-        };
-        boundaries
-            .iter()
-            .map(|(item_start, item_end)| {
-                V::decode(bytes.slice(item_start - start..item_end - start))
-            })
-            .collect::<QueryResult<Box<_>>>()
-            .map(Some)
-    }
-
-    async fn append(&self, key: K, committed_end: u64, items: Box<[V]>) -> QueryResult<Box<[u64]>> {
-        let (key, bytes, ends) = self.prepare_append(key, committed_end, items).await?;
-        self.table.put(&key, bytes).await?;
-        Ok(ends)
-    }
-
-    async fn append_batch(
-        &self,
-        items: BTreeMap<K, (u64, Box<[V]>)>,
-    ) -> QueryResult<BTreeMap<K, Box<[u64]>>> {
-        let mut ends = BTreeMap::new();
-        let mut writes = Vec::with_capacity(items.len());
-
-        for (key, (committed_end, items)) in items {
-            let (key, bytes, item_ends) = self.prepare_append(key, committed_end, items).await?;
-            ends.insert(key.clone(), item_ends);
-            writes.push(BlobTablePutBatch { key, value: bytes });
-        }
-
-        self.table.put_batch(writes.into_boxed_slice()).await?;
-        Ok(ends)
     }
 }
