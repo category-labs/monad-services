@@ -13,13 +13,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 
 use alloy_consensus::Transaction;
 use alloy_eips::eip2718::Typed2718;
 use alloy_primitives::U256;
 use eyre::{ensure, Result, WrapErr};
-use futures::{StreamExt, TryStreamExt};
+use futures::StreamExt;
 use monad_archive::{metrics::Metrics, model::BlockDataReader, prelude::LatestKind};
 use monad_query_schema::family::{
     StoredBlockQueryItem, StoredLogQueryItem, StoredTraceQueryItem, StoredTxQueryItem,
@@ -27,7 +27,10 @@ use monad_query_schema::family::{
 use monad_query_store::{blob::BlobStoreBackend, meta::MetaStoreBackend};
 use monad_query_types::{store::blob::table::CodecBlobTable, QueryError, QueryResult};
 use monad_query_write::{EvmBlock, EvmTx, QueryWriter};
-use tokio::time::{sleep, Duration};
+use tokio::{
+    sync::mpsc,
+    time::{sleep, Duration},
+};
 use tracing::{debug, info};
 
 pub(super) use self::cli::MonadQueryCliIndexArgs;
@@ -120,7 +123,7 @@ async fn run_async(
 async fn index_range(
     reader: &impl BlockDataReader,
     writer: &mut Writer,
-    mut next_block: u64,
+    next_block: u64,
     latest_block: u64,
     fetch_concurrency: usize,
     fetch_batch_size: usize,
@@ -134,48 +137,53 @@ async fn index_range(
         flush_every_blocks > 0,
         "flush interval must be greater than zero"
     );
-    let batch_size = u64::try_from(fetch_batch_size)
-        .map_err(|_| eyre::eyre!("fetch batch size does not fit in a block number"))?;
-    let mut pending_blocks = 0;
-
-    while next_block <= latest_block {
-        let batch_end = next_block
-            .checked_add(batch_size - 1)
-            .unwrap_or(latest_block)
-            .min(latest_block);
-        info!(
-            first_block = next_block,
-            last_block = batch_end,
-            count = batch_end - next_block + 1,
-            "fetching block batch"
-        );
-        let blocks = futures::stream::iter(next_block..=batch_end)
-            .map(|block_number| read_finalized_block(reader, block_number))
-            .buffered(fetch_concurrency)
-            .try_collect::<Vec<_>>()
-            .await?;
-
-        for block in blocks {
-            let block_number = block.block_number();
-            writer
-                .append(block)
-                .map_err(|error| eyre::eyre!("append block {block_number}: {error}"))?;
-            next_block = next_block
-                .checked_add(1)
-                .ok_or_else(|| eyre::eyre!("block number overflow"))?;
-            pending_blocks += 1;
-            debug!(block_number, pending_blocks, "appended block");
-            if pending_blocks >= flush_every_blocks {
-                info!(pending_blocks, "flushing indexed blocks");
-                writer
-                    .flush()
-                    .await
-                    .map_err(|error| eyre::eyre!("flush query writer: {error}"))?;
-                pending_blocks = 0;
+    ensure!(
+        fetch_concurrency > 0,
+        "fetch concurrency must be greater than zero"
+    );
+    ensure!(
+        flush_every_blocks <= tokio::sync::Semaphore::MAX_PERMITS,
+        "flush interval exceeds the fetch queue capacity limit"
+    );
+    let (sender, receiver) = mpsc::channel(flush_every_blocks);
+    let mut fetch_wait = Duration::ZERO;
+    let (next_block, pending_blocks) = {
+        let write = write_fetched_blocks(writer, receiver, next_block, flush_every_blocks);
+        tokio::pin!(write);
+        let fetch_result = {
+            let blocks = fetch_blocks(
+                reader,
+                &sender,
+                next_block,
+                latest_block,
+                fetch_concurrency,
+                fetch_batch_size,
+            );
+            tokio::pin!(blocks);
+            loop {
+                tokio::select! {
+                    block = blocks.next() => match block {
+                        Some(Ok((block, permit, waited))) => {
+                            fetch_wait += waited;
+                            permit.send(block);
+                        }
+                        Some(Err(error)) => break Err(error),
+                        None => break Ok(()),
+                    },
+                    result = &mut write => return result.map(|(next_block, _)| next_block),
+                }
             }
-        }
-    }
-
+        };
+        drop(sender);
+        // Finish any active flush before returning a fetch error. Do not flush a partial tail.
+        let written = write.await?;
+        fetch_result?;
+        written
+    };
+    info!(
+        elapsed_ms = fetch_wait.as_millis() as u64,
+        "index fetch backpressure"
+    );
     if pending_blocks != 0 {
         writer
             .flush()
@@ -183,6 +191,84 @@ async fn index_range(
             .map_err(|error| eyre::eyre!("flush query writer: {error}"))?;
     }
     Ok(next_block)
+}
+
+async fn write_fetched_blocks(
+    writer: &mut Writer,
+    mut receiver: mpsc::Receiver<EvmBlock>,
+    mut next_block: u64,
+    flush_every_blocks: usize,
+) -> Result<(u64, usize)> {
+    let mut pending_blocks = 0;
+    let mut waiting = Duration::ZERO;
+    loop {
+        let started = Instant::now();
+        let block = receiver.recv().await;
+        waiting += started.elapsed();
+        let Some(block) = block else { break };
+        let block_number = block.block_number();
+        let following_block = next_block
+            .checked_add(1)
+            .ok_or_else(|| eyre::eyre!("block number overflow"))?;
+        writer
+            .append(block)
+            .map_err(|error| eyre::eyre!("append block {block_number}: {error}"))?;
+        next_block = following_block;
+        pending_blocks += 1;
+        debug!(block_number, pending_blocks, "appended block");
+        if pending_blocks == flush_every_blocks {
+            info!(pending_blocks, "flushing indexed blocks");
+            writer
+                .flush()
+                .await
+                .map_err(|error| eyre::eyre!("flush query writer: {error}"))?;
+            pending_blocks = 0;
+        }
+    }
+    info!(
+        elapsed_ms = waiting.as_millis() as u64,
+        "index writer wait for fetch"
+    );
+    Ok((next_block, pending_blocks))
+}
+
+fn fetch_blocks<'a>(
+    reader: &'a impl BlockDataReader,
+    sender: &'a mpsc::Sender<EvmBlock>,
+    first: u64,
+    last: u64,
+    concurrency: usize,
+    batch_size: usize,
+) -> impl futures::Stream<Item = Result<(EvmBlock, mpsc::Permit<'a, EvmBlock>, Duration)>> + 'a {
+    let batch_size = batch_size as u64;
+    let batch_starts = std::iter::successors(Some(first), move |first| {
+        first.checked_add(batch_size).filter(|next| *next <= last)
+    });
+    futures::stream::iter(batch_starts).flat_map(move |first| {
+        let end = first.saturating_add(batch_size - 1).min(last);
+        info!(
+            first_block = first,
+            last_block = end,
+            count = end - first + 1,
+            "fetching block batch"
+        );
+        futures::stream::iter(first..=end)
+            .then(move |number| async move {
+                let started = Instant::now();
+                // In-flight reads count against the same limit as queued blocks.
+                let permit = sender
+                    .reserve()
+                    .await
+                    .wrap_err("reserve index fetch slot")?;
+                Ok::<_, eyre::Report>((number, permit, started.elapsed()))
+            })
+            .map(move |slot| async move {
+                let (number, permit, waited) = slot?;
+                let block = read_finalized_block(reader, number).await?;
+                Ok((block, permit, waited))
+            })
+            .buffered(concurrency)
+    })
 }
 
 async fn read_finalized_block(
