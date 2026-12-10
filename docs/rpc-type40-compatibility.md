@@ -4,10 +4,10 @@ Type `0x40` is a sender-paid single call or contract creation with ECDSA authent
 
 | Methods | Native transaction behavior |
 | --- | --- |
-| `eth_sendRawTransaction`, `eth_sendRawTransactionSync` | Accept `0x40 || RLP([chain_id, features, []])`. The async result is the canonical transaction hash. The sync result is the standard receipt. |
+| `eth_sendRawTransaction`, `eth_sendRawTransactionSync` | Accept `0x40 \|\| RLP([chain_id, features, []])`. The async result is the canonical transaction hash. The sync result is the standard receipt. |
 | Transaction-by-hash and transaction-by-block-and-index methods | Return the Ethereum transaction fields, including `type: "0x40"`, sender, signature, fees and block metadata. `to` is null for creation. An omitted or explicitly empty signed access list is displayed as `accessList: []`. Present entries are preserved. `authorizationList` is empty. The object omits `calls` and `feePayer`. |
 | `eth_getBlockByHash`, `eth_getBlockByNumber` | Full blocks use the same transaction projection. Hash-only blocks use canonical transaction hashes. |
-| `eth_getTransactionReceipt`, `eth_getBlockReceipts` | Return standard typed receipts. The wire encoding is `0x40 || RLP([status, cumulativeGasUsed, logsBloom, logs])`, where status is zero or one. |
+| `eth_getTransactionReceipt`, `eth_getBlockReceipts` | Return standard typed receipts. The wire encoding is `0x40 \|\| RLP([status, cumulativeGasUsed, logsBloom, logs])`, where status is zero or one. |
 | `debug_getRawTransaction`, `debug_getRawBlock`, `debug_getRawReceipts` | Return the canonical two-field transaction, block RLP containing the same typed bytes, and four-field receipts, respectively. |
 | `eth_call`, `eth_estimateGas`, `eth_simulateV1` | Recognize the baseline single-call fields and access list. Unsupported native call fields are invalid parameters. |
 | `eth_fillTransaction` | Rejects an explicit `0x40` request with `-32602`. |

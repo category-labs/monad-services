@@ -877,47 +877,59 @@ mod tests {
             .await
             .unwrap();
 
-        // Handle initial ping and subscription responses
-        let mut frames0 = Vec::new();
-        let mut frames1 = Vec::new();
+        let subscription0 = subscription_id(&mut conn0).await;
+        let subscription1 = subscription_id(&mut conn1).await;
 
-        // Collect initial frames (ping + subscription response)
-        for _ in 0..2 {
-            frames0.push(conn0.next().await.unwrap().unwrap());
-            frames1.push(conn1.next().await.unwrap().unwrap());
-        }
+        // Both connections must receive a notification for their own subscription within
+        // the deadline. Heartbeat pings are not block updates.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                block_notification(&mut conn0, &subscription0),
+                block_notification(&mut conn1, &subscription1),
+            )
+        })
+        .await
+        .expect("both connections should receive a block update within 5 seconds");
+    }
 
-        // Both connections should receive the block update
-        let mut update0 = None;
-        let mut update1 = None;
-
-        // Keep reading until we get updates or timeout
-        let start = std::time::Instant::now();
-        let timeout = std::time::Duration::from_secs(5);
-
-        while (update0.is_none() || update1.is_none()) && start.elapsed() < timeout {
-            tokio::select! {
-                frame = conn0.next(), if update0.is_none() => {
-                    if let Some(Ok(frame)) = frame {
-                        update0 = Some(frame);
-                    }
+    /// Skips heartbeat pings and returns the subscription ID from the `eth_subscribe` response.
+    async fn subscription_id<S, E>(conn: &mut S) -> FixedData<16>
+    where
+        S: futures_util::stream::Stream<Item = Result<Frame, E>> + Unpin,
+        E: std::fmt::Debug,
+    {
+        loop {
+            match conn.next().await.unwrap().unwrap() {
+                Frame::Ping(_) => continue,
+                Frame::Text(resp) => {
+                    let resp: serde_json::Value = serde_json::from_slice(&resp).unwrap();
+                    let resp: crate::types::jsonrpc::Response =
+                        serde_json::from_value(resp).unwrap();
+                    return serde_json::from_str(resp.result.unwrap().get()).unwrap();
                 }
-                frame = conn1.next(), if update1.is_none() => {
-                    if let Some(Ok(frame)) = frame {
-                        update1 = Some(frame);
-                    }
-                }
+                frame => panic!("unexpected frame: {frame:?}"),
             }
         }
+    }
 
-        assert!(
-            update0.is_some(),
-            "Connection 0 did not receive block update"
-        );
-        assert!(
-            update1.is_some(),
-            "Connection 1 did not receive block update"
-        );
+    /// Skips heartbeat pings and waits for a notification for `subscription`.
+    async fn block_notification<S, E>(conn: &mut S, subscription: &FixedData<16>)
+    where
+        S: futures_util::stream::Stream<Item = Result<Frame, E>> + Unpin,
+        E: std::fmt::Debug,
+    {
+        loop {
+            match conn.next().await.unwrap().unwrap() {
+                Frame::Ping(_) => continue,
+                Frame::Text(update) => {
+                    let update: crate::types::jsonrpc::Notification<EthSubscribeResult> =
+                        serde_json::from_slice(&update).unwrap();
+                    assert_eq!(update.params.subscription.0, subscription.0);
+                    return;
+                }
+                frame => panic!("unexpected frame: {frame:?}"),
+            }
+        }
     }
 
     #[actix_rt::test]
