@@ -35,7 +35,7 @@ Accept, look up, project and estimate Level 1 transactions as the JSON-RPC secti
 
 | ID | Decision | Status | Impact here |
 |---|---|---|---|
-| D1 | Level 1 scope | Decided | `0x0b` and `0x0c` stop returning `-32010`, and `0x0c` may accompany `0x06`. `0x05`, `0x0d` and unknown keys keep `-32010`. `ppByReference: true` is rejected. |
+| D1 | Level 1 scope | Decided | `0x0b` and `0x0c` stop returning `-32010`, and `0x0c` may accompany `0x06`. `0x05`, `0x0d` and unknown keys keep `-32010`. `ppByReference: true` is rejected. `signatureScheme` accepts `0x01` (ML-DSA-65) and `0x02` (SLH-DSA-SHA2-128s). |
 | D2 | Authentication gas | Open | Estimates include it. The 21,000-gas transfer shortcut must add it. |
 | D5 | Rust transaction and authentication API | Open | Serialization of `MonadTransaction`, JSON decoding of flex objects, and `from`. |
 | D6 | Event-ring representation | Proposed | Decides whether recent raw transactions come from the event buffer or from TrieDB. |
@@ -135,7 +135,7 @@ Two other estimation paths, both in `crates/monad-rpc/src/handlers/eth/gas.rs`:
 
 ## 6. Limits
 
-- **HTTP request body:** 2,000,000 bytes (`crates/monad-rpc/src/cli.rs:85-86`). Hex encoding doubles the size, so one batch carries about 120 SLH-DSA raw transactions.
+- **HTTP request body:** 2,000,000 bytes (`crates/monad-rpc/src/cli.rs:85-86`). Hex encoding doubles the size, so one batch carries about 180 ML-DSA-65 or 120 SLH-DSA raw transactions.
 - **WebSocket frame:** 256 KiB (`crates/monad-rpc/src/websocket/handler.rs:55`).
 - **Per-transaction size:** the RPC has no cap. The pool's cap is 384 KiB.
 
@@ -144,7 +144,7 @@ Two other estimation paths, both in `crates/monad-rpc/src/handlers/eth/gas.rs`:
 - [ ] Both raw-send methods with the execution vectors: acceptance, hash and error codes.
 - [ ] Lookups of a flex transaction from the event buffer and from TrieDB: `from`, the zero signature fields, and the bytes and hash returned by `debug_getRawTransaction`.
 - [ ] `eth_estimateGas` with and without `signatureScheme`: the difference equals each scheme's authentication gas.
-- [ ] Rejections: `ppByReference: true`, an unknown scheme, and `signatureScheme` on a non-0x40 type.
+- [ ] Rejections: `ppByReference: true`, an unknown or inactive scheme, and `signatureScheme` on a non-0x40 type.
 - [ ] A review of the OpenRPC diff.
 
 ## 8. Change log
@@ -154,3 +154,5 @@ Two other estimation paths, both in `crates/monad-rpc/src/handlers/eth/gas.rs`:
 | 2026-12-10 | All | Plan created. Statuses mirror the execution plan. |
 | 2026-12-10 | D13 | Mirrored: D13 proposed. |
 | 2026-12-10 | D1, D13 | Mirrored: D1 decided, D13 reworded as commit order only. |
+| 2026-12-10 | D1 | Mirrored: SLH-DSA deferred; only scheme `0x01` is active. |
+| 2026-12-10 | D1 | Mirrored: SLH-DSA restored; `signatureScheme` accepts `0x01` and `0x02`. |
