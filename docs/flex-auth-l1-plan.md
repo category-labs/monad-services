@@ -35,11 +35,12 @@ Accept, look up, project and estimate Level 1 transactions as the JSON-RPC secti
 
 | ID | Decision | Status | Impact here |
 |---|---|---|---|
-| D1 | Level 1 scope | Proposed | `0x0b` and `0x0c` stop returning `-32010`. `0x05`, `0x0d` and unknown keys keep it. `ppByReference: true` is rejected. |
+| D1 | Level 1 scope | Decided | `0x0b` and `0x0c` stop returning `-32010`, and `0x0c` may accompany `0x06`. `0x05`, `0x0d` and unknown keys keep `-32010`. `ppByReference: true` is rejected. |
 | D2 | Authentication gas | Open | Estimates include it. The 21,000-gas transfer shortcut must add it. |
 | D5 | Rust transaction and authentication API | Open | Serialization of `MonadTransaction`, JSON decoding of flex objects, and `from`. |
 | D6 | Event-ring representation | Proposed | Decides whether recent raw transactions come from the event buffer or from TrieDB. |
 | D10 | RPC surface | Proposed | Error codes, `signatureScheme` validation, and `eth_fillTransaction`. |
+| D13 | Build order inside Level 1 | Proposed | Commit order only, in one PR: first accept and project `SENDER` with its ECDSA rule, then add `FLEX_AUTH`, `signatureScheme` and `ppByReference`. |
 
 D10, as proposed:
 
@@ -151,3 +152,5 @@ Two other estimation paths, both in `crates/monad-rpc/src/handlers/eth/gas.rs`:
 | Date | Decision | Change |
 |---|---|---|
 | 2026-12-10 | All | Plan created. Statuses mirror the execution plan. |
+| 2026-12-10 | D13 | Mirrored: D13 proposed. |
+| 2026-12-10 | D1, D13 | Mirrored: D1 decided, D13 reworded as commit order only. |
