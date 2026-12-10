@@ -22,10 +22,10 @@ use std::{
 };
 
 use alloy_primitives::{BlockHash, TxHash};
-use alloy_rpc_types::{Block, Transaction, TransactionReceipt};
 use dashmap::DashMap;
 use itertools::Itertools;
 use monad_exec_events::BlockCommitState;
+use monad_transaction::rpc::{Block, Transaction, TransactionReceipt};
 use tracing::{error, warn};
 
 pub use self::view::BlockBufferView;
@@ -249,13 +249,13 @@ mod tests {
     use std::sync::Arc;
 
     use alloy_consensus::{
-        transaction::Recovered, Eip658Value, Receipt, ReceiptEnvelope, ReceiptWithBloom,
-        SignableTransaction, TxEip1559, TxEnvelope,
+        transaction::Recovered, Eip658Value, Receipt, ReceiptWithBloom, SignableTransaction,
+        TxEip1559,
     };
     use alloy_primitives::{Address, Bloom, TxKind, B256};
-    use alloy_rpc_types::TransactionReceipt;
     use alloy_signer::SignerSync;
     use alloy_signer_local::PrivateKeySigner;
+    use monad_transaction::{rpc::TransactionReceipt, ReceiptEnvelope, TxEnvelope};
     use monad_types::BlockId;
 
     use super::*;
@@ -529,6 +529,120 @@ mod tests {
         assert!(result.is_none());
     }
 
+    #[tokio::test]
+    async fn native_buffer_lookups_preserve_the_receipt_and_hash_only_block() {
+        use alloy_primitives::{Signature, U256};
+        use monad_transaction::{TxMonad, TxType};
+        use monad_triedb_utils::mock_triedb::MockTriedb;
+
+        use crate::{
+            data::DataProvider,
+            types::eth_json::{BlockTagOrHash, MonadBlock, MonadTransaction, Quantity},
+        };
+
+        let block_hash = B256::repeat_byte(3);
+        let mut event = create_test_block_event(1, block_hash, &[0, 0]);
+        let EventServerEvent::Block { transactions, .. } = &mut event else {
+            unreachable!()
+        };
+        let mut expected_txs = Vec::new();
+        let mut expected_receipts = Vec::new();
+        for ((cached_tx, cached_receipt, _), access_list) in Arc::make_mut(transactions)
+            .iter_mut()
+            .zip([None, Some(Default::default())])
+        {
+            let env: TxEnvelope = TxMonad {
+                chain_id: 1,
+                gas_limit: 21_000,
+                access_list,
+                ..Default::default()
+            }
+            .into_signed(Signature::new(U256::ONE, U256::ONE, false))
+            .into();
+            let hash = *env.hash();
+            let sender = env.recover_signer().unwrap();
+            let tx = monad_transaction::rpc::Transaction {
+                inner: Recovered::new_unchecked(env, sender),
+                ..cached_tx.value().clone()
+            };
+            let mut receipt = cached_receipt.value().clone();
+            receipt.inner = ReceiptEnvelope::try_from_typed(
+                TxType::Monad,
+                receipt.inner.into_receipt().with_bloom(),
+            )
+            .unwrap();
+            receipt.transaction_hash = hash;
+            receipt.from = sender;
+            *cached_tx = crate::event::events::serialize_transaction(tx.clone());
+            *cached_receipt = JsonSerialized::new_shared(receipt.clone());
+            let json = serde_json::to_value(cached_tx.as_ref()).unwrap();
+            assert_eq!(json["accessList"], serde_json::json!([]));
+            assert_eq!(json["authorizationList"], serde_json::json!([]));
+            assert!(json.get("calls").is_none() && json.get("feePayer").is_none());
+            assert_eq!(
+                serde_json::from_value::<monad_transaction::rpc::Transaction>(json).unwrap(),
+                tx
+            );
+            expected_txs.push(tx);
+            expected_receipts.push(receipt);
+        }
+
+        let hashes: Vec<_> = expected_txs.iter().map(|tx| *tx.inner.hash()).collect();
+        assert_ne!(hashes[0], hashes[1]);
+        let mut buffer = BlockBuffer::new(4);
+        buffer.insert(event);
+        let view = buffer.create_view();
+        for (index, tx) in expected_txs.iter().enumerate() {
+            assert_eq!(
+                view.get_transaction_by_hash(&hashes[index]).as_ref(),
+                Some(tx)
+            );
+            assert_eq!(
+                view.get_transaction_by_location(1, index as u64).as_ref(),
+                Some(tx)
+            );
+        }
+        assert_eq!(
+            view.get_receipts_by_block_height(1),
+            Some(expected_receipts)
+        );
+
+        let provider = DataProvider::new(Some(view), Arc::new(MockTriedb::default()), None);
+        let height = BlockTagOrHash::BlockTags(BlockTags::Number(Quantity(1)));
+        let block = provider.get_block(height.clone(), false).await.unwrap();
+        assert_eq!(
+            block.transactions,
+            alloy_rpc_types::BlockTransactions::Hashes(hashes)
+        );
+
+        let block = provider.get_block(height, true).await.unwrap();
+        assert_eq!(
+            block.transactions,
+            alloy_rpc_types::BlockTransactions::Full(expected_txs.clone())
+        );
+        let json =
+            serde_json::to_string(&MonadBlock(block.map_transactions(MonadTransaction))).unwrap();
+        assert_eq!(json.matches(r#""accessList":"#).count(), expected_txs.len());
+        assert_eq!(
+            json.matches(r#""authorizationList":"#).count(),
+            expected_txs.len()
+        );
+        let block: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for (tx, expected) in block["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(expected_txs)
+        {
+            assert_eq!(tx["accessList"], serde_json::json!([]));
+            assert_eq!(tx["authorizationList"], serde_json::json!([]));
+            assert_eq!(
+                serde_json::from_value::<monad_transaction::rpc::Transaction>(tx.clone()).unwrap(),
+                expected
+            );
+        }
+    }
+
     fn create_test_block_event(
         height: u64,
         block_hash: B256,
@@ -560,7 +674,7 @@ mod tests {
                 let transaction_hash = *tx_envelope.tx_hash();
                 let tx_recovered = Recovered::new_unchecked(tx_envelope, signer.address());
 
-                let tx = alloy_rpc_types::Transaction {
+                let tx = monad_transaction::rpc::Transaction {
                     inner: tx_recovered,
                     block_hash: Some(block_hash),
                     block_number: Some(height),
