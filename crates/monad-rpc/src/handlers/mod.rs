@@ -56,6 +56,7 @@ use self::{
     txpool::{monad_txpool_statusByAddress, monad_txpool_statusByHash},
 };
 use crate::{
+    domain,
     handlers::{
         debug::{
             MonadDebugTraceBlockByHashParams, MonadDebugTraceBlockByNumberParams,
@@ -101,6 +102,20 @@ pub(crate) fn parse_ethcall_chain_id(chain_id: u64) -> JsonRpcResult<ChainId> {
     }
 }
 
+/// Answers a request with the methods of the L1, or with those a private domain serves.
+async fn dispatch(
+    app_state: &MonadRpcResources,
+    method: &str,
+    params: RequestParams<'_>,
+    request_id: TimingRequestId,
+) -> Result<Box<RawValue>, JsonRpcError> {
+    if app_state.private_domain {
+        domain::dispatch(app_state, method, params, request_id).await
+    } else {
+        rpc_select(app_state, method, params, request_id).await
+    }
+}
+
 pub async fn rpc_handler(
     root_span: RootSpan,
     body: bytes::Bytes,
@@ -125,7 +140,7 @@ pub async fn rpc_handler(
                 )));
             };
             root_span.record("json_method", &request.method);
-            let result = rpc_select(&app_state, &request.method, request.params, request_id).await;
+            let result = dispatch(&app_state, &request.method, request.params, request_id).await;
             let response = Response::from_result(request.id.clone(), result);
 
             if let Some(comparator) = &app_state.rpc_comparator {
@@ -190,7 +205,7 @@ pub async fn rpc_handler(
                         let (state, id, method, params) =
                             (app_state, request.id, request.method, request.params);
 
-                        let result = rpc_select(&state, &method, params, request_id).await;
+                        let result = dispatch(&state, &method, params, request_id).await;
 
                         Response::from_result(id, result)
                     }
