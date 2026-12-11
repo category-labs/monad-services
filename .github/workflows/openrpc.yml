@@ -45,7 +45,7 @@ jobs:
 
       - name: Generate OpenRPC documentation
         shell: bash
-        run: cargo run --bin monad-rpc-docs | jq . > openrpc.json
+        run: cargo run --locked --bin monad-rpc-docs | jq . > openrpc.json
 
       - name: Validate OpenRPC documentation
         run: |
@@ -59,17 +59,23 @@ jobs:
           name: Monad RPC OpenRPC
           path: openrpc.json
 
-      # On pull requests, generate the main baseline and diff.
+      - name: Checkout PR base for OpenRPC comparison
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: openrpc-baseline
+          submodules: recursive
+
       - name: Generate main baseline
         if: github.event_name == 'pull_request'
+        working-directory: openrpc-baseline
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         shell: bash
-        run: |
-          git fetch origin main
-          git checkout FETCH_HEAD --detach
-          git submodule update --init --recursive
-          cargo run --bin monad-rpc-docs | jq . > openrpc-main.json
+        run: cargo run --locked --bin monad-rpc-docs | jq . > "$GITHUB_WORKSPACE/openrpc-main.json"
 
-      - name: Comment on PR
+      - name: Summarize OpenRPC changes
         if: github.event_name == 'pull_request'
         uses: actions/github-script@v6
         with:
@@ -105,6 +111,12 @@ jobs:
                 '',
                 '</details>',
               ].join('\n');
+            }
+
+            await core.summary.addRaw(body).write();
+            if (context.payload.pull_request.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
+              core.info('The OpenRPC diff for this fork is available in the job summary.');
+              return;
             }
 
             const { data: comments } = await github.rest.issues.listComments({
