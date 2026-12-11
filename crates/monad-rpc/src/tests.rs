@@ -55,6 +55,7 @@ pub fn resources() -> MonadRpcResources {
         rpc_comparator: None,
         feehistory_limiter: std::sync::Arc::new(tokio::sync::Semaphore::new(100)),
         private_domain: false,
+        privileged_accounts: Default::default(),
     }
 }
 
