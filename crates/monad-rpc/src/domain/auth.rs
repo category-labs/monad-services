@@ -15,8 +15,9 @@
 
 //! Access tokens for the domain RPC.
 //!
-//! Every HTTP request must carry an access token: an EIP-712 signature over the domain chain
-//! id and the time the token is valid for, in the [`AUTH_HEADER`] HTTP header:
+//! An HTTP request authenticates with an access token: an EIP-712 signature over the domain
+//! chain id and the time the token is valid for, in the [`AUTH_HEADER`] HTTP header. A request
+//! without the header is anonymous.
 //!
 //! ```text
 //! domain  = { name: "Monad Domain RPC", version: "1", chainId: <domain chain id> }
@@ -156,15 +157,13 @@ fn authenticate_token(token: &str, domain_chain_id: u64, now: u64) -> Result<Add
 }
 
 /// The account that `req` authenticates as on `domain_chain_id` at the current time, from its
-/// [`AUTH_HEADER`] header.
-pub fn authenticate(req: &HttpRequest, domain_chain_id: u64) -> Result<Address, AuthError> {
-    let token = req
-        .headers()
-        .get(AUTH_HEADER)
-        .ok_or(AuthError::MissingToken)?
-        .to_str()
-        .map_err(|_| AuthError::MalformedToken)?;
-    authenticate_token(token, domain_chain_id, unix_time())
+/// [`AUTH_HEADER`] header; `None` if it has no such header.
+pub fn authenticate(req: &HttpRequest, domain_chain_id: u64) -> Result<Option<Address>, AuthError> {
+    let Some(token) = req.headers().get(AUTH_HEADER) else {
+        return Ok(None);
+    };
+    let token = token.to_str().map_err(|_| AuthError::MalformedToken)?;
+    authenticate_token(token, domain_chain_id, unix_time()).map(Some)
 }
 
 /// The Unix time in seconds. A clock set before the epoch reads as the epoch.
@@ -407,7 +406,7 @@ mod tests {
 
         assert_eq!(
             authenticated(sign_token(&signer(), CHAIN_ID)),
-            Ok(signer().address())
+            Ok(Some(signer().address()))
         );
         // A token of the year 1970 has expired, and one of the year 2286 is not valid yet.
         assert!(matches!(

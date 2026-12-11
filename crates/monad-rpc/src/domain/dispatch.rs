@@ -146,7 +146,7 @@ async fn own_data<T: Triedb>(
 }
 
 /// The caller that the access token of a request to a private domain authenticates. A
-/// request to the L1 has none.
+/// request without a token has none, and neither has a request to the L1.
 pub fn caller(
     req: &HttpRequest,
     resources: &MonadRpcResources,
@@ -155,13 +155,14 @@ pub fn caller(
         return Ok(None);
     }
     let signer = authenticate(req, resources.chain_id)?;
-    Ok(Some(Caller {
+    Ok(signer.map(|signer| Caller {
         signer,
         privileged: resources.privileged_accounts.contains(&signer),
     }))
 }
 
 /// Answers a request that `caller` makes to a private domain, whose triedb `resources` hold.
+/// A request without a caller is anonymous.
 pub async fn dispatch(
     resources: &MonadRpcResources,
     caller: Option<Caller>,
@@ -169,20 +170,21 @@ pub async fn dispatch(
     params: RequestParams<'_>,
     request_id: TimingRequestId,
 ) -> Result<Box<RawValue>, JsonRpcError> {
-    let caller = caller.ok_or(AuthError::MissingToken)?;
     let policy = METHODS
         .iter()
         .find_map(|&(name, policy)| (name == method).then_some(policy))
         .ok_or_else(|| JsonRpcError::new(ErrorCode::MethodNotFound))?;
+    let caller = || caller.ok_or(AuthError::MissingToken);
     match policy {
         Policy::Open => {}
-        Policy::PrivilegedOnly => caller.require_privileged()?,
+        Policy::PrivilegedOnly => caller()?.require_privileged()?,
         Policy::OwnData => {
+            let caller = caller()?;
             let data_provider = resources.data_provider.as_ref().method_not_found()?;
             return own_data(&caller, resources, data_provider, method, params).await;
         }
         Policy::OwnCall => {
-            let params = caller.own_call(params)?;
+            let params = caller()?.own_call(params)?;
             let params = RequestParams::new(&params);
             return rpc_select(resources, method, params, request_id).await;
         }
@@ -418,21 +420,28 @@ mod tests {
         assert_eq!(to_l1["error"]["code"], ErrorCode::InvalidParams as i32);
 
         let to_domain = response(method, None).await;
-        assert_eq!(to_domain["error"]["code"], UNAUTHORIZED_ERROR_CODE);
+        assert_eq!(to_domain["error"]["code"], ErrorCode::MethodNotFound as i32);
     }
 
     #[actix_web::test]
-    async fn requires_an_access_token() {
-        let response_to = |token| response("eth_chainId", token);
-
-        let served = response_to(Some(sign_token(&user(), DOMAIN_CHAIN_ID))).await;
-        assert_eq!(served["result"], format!("{DOMAIN_CHAIN_ID:#x}"));
-
-        for token in [None, Some(sign_token(&user(), DOMAIN_CHAIN_ID + 1))] {
-            let rejected = response_to(token).await;
-            assert_eq!(rejected["error"]["code"], UNAUTHORIZED_ERROR_CODE);
-            assert!(rejected.get("result").is_none());
+    async fn serves_only_open_methods_without_an_access_token() {
+        for &(method, policy) in METHODS {
+            let anonymous = response(method, None).await;
+            assert_eq!(
+                anonymous["error"]["code"] == UNAUTHORIZED_ERROR_CODE,
+                policy != Policy::Open,
+                "{method}"
+            );
         }
+
+        for token in [None, Some(sign_token(&user(), DOMAIN_CHAIN_ID))] {
+            let served = response("eth_chainId", token).await;
+            assert_eq!(served["result"], format!("{DOMAIN_CHAIN_ID:#x}"));
+        }
+
+        let other_domain = Some(sign_token(&user(), DOMAIN_CHAIN_ID + 1));
+        let rejected = response("eth_chainId", other_domain).await;
+        assert_eq!(rejected["error"]["code"], UNAUTHORIZED_ERROR_CODE);
     }
 
     #[tokio::test]

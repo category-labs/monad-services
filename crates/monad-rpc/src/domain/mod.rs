@@ -17,9 +17,9 @@
 //!
 //! A private domain is a chain of its own, whose triedb `monad-domain` writes. Started with
 //! `--domain-chain-id`, the server serves that triedb, and answers its requests with
-//! [`dispatch`] in place of [`crate::handlers::rpc_select`]. Every request must carry an
-//! access token; see [`auth`]. What the account it authenticates is served is decided by the
-//! rules in [`access`].
+//! [`dispatch`] in place of [`crate::handlers::rpc_select`]. A request carries an access
+//! token, see [`auth`], or is anonymous. What it is served is decided by the rules in
+//! [`access`].
 
 pub use self::dispatch::{caller, dispatch};
 
