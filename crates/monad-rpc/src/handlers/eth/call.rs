@@ -72,8 +72,13 @@ pub struct CallRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blob_versioned_hashes: Option<Vec<U256>>,
     /// The FLEX_AUTH scheme a universal transaction (0x40) will authenticate with. It implies
-    /// type 0x40.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// type 0x40, so a call object with a scheme rejects unsupported fields as one with type
+    /// 0x40 does.
+    #[serde(
+        flatten,
+        deserialize_with = "call_type::deserialize_signature_scheme",
+        serialize_with = "call_type::serialize_signature_scheme"
+    )]
     pub signature_scheme: Option<U8>,
     /// Whether the transaction will carry its public key by reference. Level 1 always carries
     /// the full key, so only `false` is accepted.
@@ -84,6 +89,9 @@ pub struct CallRequest {
 }
 
 /// The FLEX_AUTH schemes of flexible authentication Level 1: ML-DSA-65 and SLH-DSA-SHA2-128s.
+/// Calls accept them at every block: flexible authentication activates together with type 0x40,
+/// which execution rejects before its revision. A scheme or flexible authentication revision that
+/// activates on its own would need a check against the block's `ExecutionChainParams` here.
 const FLEX_AUTH_SCHEMES: [u8; 2] = [0x01, 0x02];
 
 mod call_type {
@@ -134,6 +142,7 @@ mod call_type {
                 fn visit_str<E: Error>(self, key: &str) -> Result<Self::Value, E> {
                     let literal = match key {
                         "type" => "type",
+                        "signatureScheme" => "signatureScheme",
                         "maxFeePerGas" => "maxFeePerGas",
                         "maxPriorityFeePerGas" => "maxPriorityFeePerGas",
                         _ => {
@@ -154,12 +163,14 @@ mod call_type {
         }
     }
 
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+    /// `type` and `signatureScheme`. Either a type of 0x40 or a scheme, which implies that type,
+    /// makes any field outside the native call object an error rather than ignored.
+    fn native_fields<'de, D: serde::Deserializer<'de>>(
         d: D,
-    ) -> Result<Option<U8>, D::Error> {
+    ) -> Result<(Option<U8>, Option<U8>), D::Error> {
         struct Fields;
         impl<'de> Visitor<'de> for Fields {
-            type Value = Option<U8>;
+            type Value = (Option<U8>, Option<U8>);
 
             fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
                 out.write_str("a call request")
@@ -167,6 +178,7 @@ mod call_type {
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut ty = None;
+                let mut scheme = None;
                 let mut unsupported = None;
                 while let Some(key) = map.next_key::<Key>()? {
                     match key.as_str() {
@@ -175,6 +187,12 @@ mod call_type {
                                 return Err(A::Error::duplicate_field("type"));
                             }
                             ty = Some(map.next_value::<Option<U8>>()?);
+                        }
+                        "signatureScheme" => {
+                            if scheme.is_some() {
+                                return Err(A::Error::duplicate_field("signatureScheme"));
+                            }
+                            scheme = Some(map.next_value::<Option<U8>>()?);
                         }
                         "maxFeePerGas" | "maxPriorityFeePerGas" => {
                             map.next_value::<IgnoredAny>()?;
@@ -185,8 +203,8 @@ mod call_type {
                         }
                     }
                 }
-                let ty = ty.flatten();
-                if ty == Some(U8::from(monad_transaction::MONAD_TX_TYPE)) {
+                let (ty, scheme) = (ty.flatten(), scheme.flatten());
+                if ty == Some(U8::from(monad_transaction::MONAD_TX_TYPE)) || scheme.is_some() {
                     if let Some(key) = unsupported {
                         return Err(A::Error::custom(format_args!(
                             "unsupported native field: {}",
@@ -194,10 +212,33 @@ mod call_type {
                         )));
                     }
                 }
-                Ok(ty)
+                Ok((ty, scheme))
             }
         }
         d.deserialize_map(Fields)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<U8>, D::Error> {
+        native_fields(d).map(|(ty, _)| ty)
+    }
+
+    pub(super) fn deserialize_signature_scheme<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<U8>, D::Error> {
+        native_fields(d).map(|(_, scheme)| scheme)
+    }
+
+    pub(super) fn serialize_signature_scheme<S: serde::Serializer>(
+        scheme: &Option<U8>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut map = s.serialize_map(Some(usize::from(scheme.is_some())))?;
+        if let Some(scheme) = scheme {
+            map.serialize_entry("signatureScheme", scheme)?;
+        }
+        map.end()
     }
 
     pub(super) fn serialize<S: serde::Serializer>(
@@ -2506,6 +2547,51 @@ mod native_request_tests {
                 .code;
             assert_eq!(code, -32602, "{json}");
         }
+    }
+
+    #[test]
+    fn signature_scheme_rejects_unsupported_native_fields() {
+        // A scheme implies type 0x40, so its call object takes no field type 0x40 lacks, in any
+        // order, whether or not the type is explicit
+        for input in [
+            r#"{"signatureScheme":"0x1","feePayer":"0x0000000000000000000000000000000000000001","to":"0x0000000000000000000000000000000000000002"}"#,
+            r#"{"feePayer":"0x0000000000000000000000000000000000000001","signatureScheme":"0x1"}"#,
+            r#"{"signatureScheme":"0x1","calls":[]}"#,
+            r#"{"signatureScheme":"0x2","ppByRef":true}"#,
+            r#"{"signatureScheme":"0x1","gasPrice":"0x1"}"#,
+        ] {
+            for input in [
+                input.to_string(),
+                input.replacen('{', r#"{"type":"0x40","#, 1),
+            ] {
+                let err = serde_json::from_str::<CallRequest>(&input)
+                    .unwrap_err()
+                    .to_string();
+                assert!(err.contains("unsupported native field"), "{input}: {err}");
+            }
+        }
+        // Without a scheme or type 0x40, an Ethereum call object still ignores unknown fields
+        for input in [r#"{"calls":[]}"#, r#"{"signatureScheme":null,"calls":[]}"#] {
+            let request = serde_json::from_str::<CallRequest>(input).unwrap();
+            assert_eq!(request.signature_scheme, None, "{input}");
+        }
+        assert!(serde_json::from_str::<CallRequest>(
+            r#"{"signatureScheme":"0x1","signatureScheme":"0x2"}"#
+        )
+        .is_err());
+
+        // The scheme reads and writes as a hex quantity, as before
+        let request: CallRequest = serde_json::from_str(
+            r#"{"signatureScheme":"0x2","ppByReference":false,"maxFeePerGas":"0x5"}"#,
+        )
+        .unwrap();
+        assert_eq!(request.signature_scheme, Some(U8::from(2)));
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["signatureScheme"], "0x2");
+        assert_eq!(json["ppByReference"], false);
+        let again: CallRequest = serde_json::from_value(json).unwrap();
+        assert_eq!(again.signature_scheme, Some(U8::from(2)));
+        assert_eq!(again.pp_by_reference, Some(false));
     }
 
     #[test]
