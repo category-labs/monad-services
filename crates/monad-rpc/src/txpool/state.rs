@@ -169,12 +169,15 @@ impl EthTxPoolBridgeState {
                         TxStatus::Dropped {
                             reason: EthTxPoolDropReason::NotWellFormed(
                                 StaticValidationError::UnsupportedTransactionType
+                                    | StaticValidationError::FeatureNotActive
+                                    | StaticValidationError::UnknownAuthScheme
                             )
                         }
                     )
                 {
-                    // A fork can enable this type between submissions. The previous
-                    // callers must still see the pool's decision for their attempt.
+                    // A fork can enable this type, a feature or a scheme between
+                    // submissions. The previous callers must still see the pool's decision
+                    // for their attempt.
                     let (sender, receiver) = tokio::sync::watch::channel(TxStatus::Unknown);
                     o.insert(sender);
                     // The retry gets a full eviction period, like a first submission.

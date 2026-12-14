@@ -71,9 +71,20 @@ pub struct CallRequest {
     pub max_fee_per_blob_gas: Option<U256>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blob_versioned_hashes: Option<Vec<U256>>,
+    /// The FLEX_AUTH scheme a universal transaction (0x40) will authenticate with. It implies
+    /// type 0x40.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_scheme: Option<U8>,
+    /// Whether the transaction will carry its public key by reference. Level 1 always carries
+    /// the full key, so only `false` is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pp_by_reference: Option<bool>,
     #[serde(flatten, with = "call_type")]
     pub transaction_type: Option<U8>,
 }
+
+/// The FLEX_AUTH schemes of flexible authentication Level 1: ML-DSA-65 and SLH-DSA-SHA2-128s.
+const FLEX_AUTH_SCHEMES: [u8; 2] = [0x01, 0x02];
 
 mod call_type {
     use std::{borrow::Cow, fmt};
@@ -227,6 +238,8 @@ impl schemars::JsonSchema for CallRequest {
             authorization_list: None,
             max_fee_per_blob_gas: None,
             blob_versioned_hashes: None,
+            signature_scheme: Some(U8::from(FLEX_AUTH_SCHEMES[0])),
+            pp_by_reference: Some(false),
             transaction_type: None,
         });
         schema.schema.into()
@@ -234,6 +247,32 @@ impl schemars::JsonSchema for CallRequest {
 }
 
 impl CallRequest {
+    /// Apply `signatureScheme` and `ppByReference`, which only universal transactions (0x40)
+    /// take: a scheme implies type 0x40 and must be a Level 1 scheme, and `ppByReference`
+    /// needs a scheme and must be `false`. Authentication costs no gas, so the call then
+    /// simulates as an ECDSA-signed one. Idempotent.
+    pub fn apply_signature_scheme(&mut self) -> Result<(), JsonRpcError> {
+        let native = U8::from(monad_transaction::MONAD_TX_TYPE);
+        match (self.signature_scheme, self.pp_by_reference) {
+            (None, None) => Ok(()),
+            (None, Some(_)) | (Some(_), Some(true)) => Err(JsonRpcError::invalid_params()),
+            (Some(scheme), _) => {
+                if !FLEX_AUTH_SCHEMES.contains(&scheme.to::<u8>()) {
+                    return Err(JsonRpcError::invalid_params());
+                }
+                match self.transaction_type {
+                    Some(transaction_type) if transaction_type != native => {
+                        Err(JsonRpcError::invalid_params())
+                    }
+                    _ => {
+                        self.transaction_type = Some(native);
+                        Ok(())
+                    }
+                }
+            }
+        }
+    }
+
     /// Check the caller's native caps before gas filling can reduce them to an effective price.
     fn validate_native_fee_bounds(&self) -> Result<(), JsonRpcError> {
         if self.transaction_type == Some(U8::from(monad_transaction::MONAD_TX_TYPE)) {
@@ -354,7 +393,8 @@ impl Default for GasPriceDetails {
 /// TODO: add support for other transaction types.
 impl TryFrom<CallRequest> for TxEnvelope {
     type Error = JsonRpcError;
-    fn try_from(call_request: CallRequest) -> Result<Self, JsonRpcError> {
+    fn try_from(mut call_request: CallRequest) -> Result<Self, JsonRpcError> {
+        call_request.apply_signature_scheme()?;
         call_request.validate_native_fee_bounds()?;
         let CallRequest {
             from: _,
@@ -369,6 +409,8 @@ impl TryFrom<CallRequest> for TxEnvelope {
             authorization_list,
             max_fee_per_blob_gas,
             blob_versioned_hashes,
+            signature_scheme: _,
+            pp_by_reference: _,
             transaction_type,
         } = call_request;
 
@@ -427,6 +469,7 @@ impl TryFrom<CallRequest> for TxEnvelope {
                 value,
                 input,
                 access_list,
+                sender: None,
             }
             .into_signed(signature)
             .into());
@@ -570,6 +613,7 @@ pub async fn fill_gas_params<T: Triedb>(
     state_overrides: &StateOverrideSet,
     eth_call_provider_gas_limit: U256,
 ) -> Result<(), JsonRpcError> {
+    tx.apply_signature_scheme()?;
     // Geth checks that the sender can pay for gas if a nonzero gas price is populated.
     // Set the base fee to zero if gas price is missing or explicitly zero, preserving
     // the zero-fee call mode.
@@ -2011,6 +2055,8 @@ mod tests {
             authorization_list,
             max_fee_per_blob_gas: _,
             blob_versioned_hashes: _,
+            signature_scheme: _,
+            pp_by_reference: _,
             transaction_type: _,
         } = call_request;
 
@@ -2429,5 +2475,48 @@ mod native_request_tests {
         let tx = TxEnvelope::try_from(request).unwrap();
         assert!(tx.is_monad());
         assert!(tx.is_create());
+    }
+
+    fn request(json: serde_json::Value) -> CallRequest {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn signature_scheme_implies_a_native_call_with_a_level_1_scheme() {
+        let native = U8::from(monad_transaction::MONAD_TX_TYPE);
+        for json in [
+            serde_json::json!({"signatureScheme": "0x1"}),
+            serde_json::json!({"type": "0x40", "signatureScheme": "0x2", "ppByReference": false}),
+        ] {
+            let mut call = request(json);
+            call.apply_signature_scheme().unwrap();
+            assert_eq!(call.transaction_type, Some(native));
+            call.apply_signature_scheme().unwrap();
+        }
+        for json in [
+            serde_json::json!({"signatureScheme": "0x0"}),
+            serde_json::json!({"signatureScheme": "0x3"}),
+            serde_json::json!({"signatureScheme": "0x1", "ppByReference": true}),
+            serde_json::json!({"ppByReference": false}),
+            serde_json::json!({"type": "0x2", "signatureScheme": "0x1"}),
+        ] {
+            let code = request(json.clone())
+                .apply_signature_scheme()
+                .unwrap_err()
+                .code;
+            assert_eq!(code, -32602, "{json}");
+        }
+    }
+
+    #[test]
+    fn signature_scheme_leaves_the_simulated_transaction_unchanged() {
+        // Authentication costs no gas, so the scheme changes neither the call nor its estimate
+        let ecdsa = TxEnvelope::try_from(native_request()).unwrap();
+        for scheme in ["0x1", "0x2"] {
+            let mut json = serde_json::to_value(native_request()).unwrap();
+            json["signatureScheme"] = serde_json::json!(scheme);
+            json["ppByReference"] = serde_json::json!(false);
+            assert_eq!(TxEnvelope::try_from(request(json)).unwrap(), ecdsa);
+        }
     }
 }

@@ -495,6 +495,8 @@ async fn fill_transaction_with_provider<T: Triedb>(
     trace!("monad_eth_fillTransaction: {params:?}");
 
     let mut tx = params.tx;
+    // A scheme implies type 0x40, which this method rejects at Level 1
+    tx.apply_signature_scheme()?;
     normalize_fill_transaction_request(&mut tx)?;
 
     let from = tx.from.ok_or_else(JsonRpcError::invalid_params)?;
@@ -1350,8 +1352,6 @@ mod tests {
     #[tokio::test]
     async fn fill_transaction_rejects_native_type_before_simulating() {
         let from = Address::with_last_byte(1);
-        let tx = serde_json::from_value(serde_json::json!({"type":"0x40","from":from,"to":from}))
-            .unwrap();
         let pool = monad_ethcall::ffi::PoolConfig {
             num_threads: 1,
             num_fibers: 1,
@@ -1360,20 +1360,27 @@ mod tests {
         };
         let executor = MonadExecutor::new_null_db(pool, pool, pool, 1, 0);
         let data_provider = DataProvider::new(None, Arc::new(MockTriedb::default()), None);
-        let err = monad_eth_fillTransaction(
-            &data_provider,
-            &EthCallHandlerConfig {
-                // a supported chain, so the type check is what rejects the request
-                execution_chain_id: 1,
-                ..mock_eth_call_handler_config()
-            },
-            &executor,
-            1,
-            MonadEthFillTransactionParams { tx },
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code, -32602);
+        // An explicit type 0x40, or one that signatureScheme implies
+        for request in [
+            serde_json::json!({"type":"0x40","from":from,"to":from}),
+            serde_json::json!({"signatureScheme":"0x1","from":from,"to":from}),
+        ] {
+            let tx = serde_json::from_value(request).unwrap();
+            let err = monad_eth_fillTransaction(
+                &data_provider,
+                &EthCallHandlerConfig {
+                    // a supported chain, so the type check is what rejects the request
+                    execution_chain_id: 1,
+                    ..mock_eth_call_handler_config()
+                },
+                &executor,
+                1,
+                MonadEthFillTransactionParams { tx },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, -32602);
+        }
     }
 
     #[tokio::test]
@@ -1567,6 +1574,8 @@ mod tests {
             authorization_list: None,
             max_fee_per_blob_gas: None,
             blob_versioned_hashes: None,
+            signature_scheme: None,
+            pp_by_reference: None,
             transaction_type: None,
         };
 
@@ -2155,6 +2164,8 @@ mod tests {
             authorization_list: None,
             max_fee_per_blob_gas: None,
             blob_versioned_hashes: None,
+            signature_scheme: None,
+            pp_by_reference: None,
             transaction_type: None,
         };
 
@@ -2205,6 +2216,8 @@ mod tests {
             authorization_list: None,
             max_fee_per_blob_gas: None,
             blob_versioned_hashes: None,
+            signature_scheme: None,
+            pp_by_reference: None,
             transaction_type: None,
         };
 
@@ -2239,6 +2252,8 @@ mod tests {
             authorization_list: None,
             max_fee_per_blob_gas: None,
             blob_versioned_hashes: None,
+            signature_scheme: None,
+            pp_by_reference: None,
             transaction_type: None,
         };
 
@@ -2278,6 +2293,8 @@ mod tests {
             authorization_list: None,
             max_fee_per_blob_gas: None,
             blob_versioned_hashes: None,
+            signature_scheme: None,
+            pp_by_reference: None,
             transaction_type: None,
         };
 

@@ -1398,7 +1398,7 @@ mod tests {
             ..Default::default()
         };
         let sig = Signature::new(U256::ONE, U256::ONE, false);
-        let submission = native.encode_submission(&sig);
+        let submission = native.encode_submission(&sig.into());
         let tx: TxEnvelope = native.into_signed(sig).into();
         let hash = *tx.hash();
         let canonical = tx.encoded_2718();
