@@ -833,4 +833,48 @@ mod native_transaction_projection {
             serde_json::to_value(eth).unwrap()
         );
     }
+
+    #[test]
+    fn flex_auth_shows_its_sender_and_zero_signature_fields() {
+        use monad_transaction::FlexAuth;
+
+        let pp = alloy_primitives::Bytes::from(vec![0x5a; 1952]);
+        let sender = monad_transaction::flex::address(1, &pp);
+        let native = TxMonad {
+            chain_id: 20143,
+            gas_limit: 21_000,
+            to: TxKind::Call(Address::with_last_byte(2)),
+            sender: Some(sender),
+            ..Default::default()
+        };
+        let envelope: TxEnvelope = native
+            .into_flex_signed(FlexAuth {
+                scheme_id: 1,
+                pp,
+                auth_data: vec![0; 3309].into(),
+            })
+            .into();
+        let tx = Transaction {
+            inner: Recovered::new_unchecked(envelope.clone(), sender),
+            block_hash: Some(Default::default()),
+            block_number: Some(1),
+            transaction_index: Some(0),
+            block_timestamp: Some(1),
+            effective_gas_price: Some(7),
+        };
+        let json = serde_json::to_value(MonadTransaction(tx)).unwrap();
+        assert_eq!(json["from"], serde_json::json!(sender));
+        assert_eq!(json["hash"], serde_json::json!(envelope.tx_hash()));
+        for field in ["v", "r", "s", "yParity"] {
+            assert_eq!(json[field], serde_json::json!("0x0"), "{field}");
+        }
+        assert!(json.get("pp").is_none() && json.get("authData").is_none());
+
+        // The eth namespace carries no key or signature: the object reads back as a projection
+        // with the committed hash and the sender
+        let decoded: Transaction = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.inner.tx_hash(), envelope.tx_hash());
+        assert_eq!(decoded.inner.inner().committed_sender().unwrap(), sender);
+        assert!(decoded.inner.inner().flex_auth().is_none());
+    }
 }

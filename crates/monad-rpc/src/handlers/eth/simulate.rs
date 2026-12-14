@@ -107,6 +107,28 @@ async fn fill_simulation_gas_params<T: Triedb>(
     Ok(base_fee)
 }
 
+/// Prepare a block's calls for gas filling: merge `data` into `input`, and apply each call's
+/// signature scheme, which implies type 0x40, so that gas filling checks a native call's fee caps
+/// before it reduces them to an effective price.
+fn normalize_simulation_calls(calls: &[CallRequest]) -> Result<Vec<CallRequest>, JsonRpcError> {
+    let mut calls = calls.to_vec();
+    for call in calls.iter_mut() {
+        // Merge `data` and `input` fields (compatible with
+        // go-ethereum, see https://github.com/ethereum/go-ethereum/issues/15628).
+        call.input.input = match (call.input.input.take(), call.input.data.take()) {
+            (Some(input), Some(data)) => {
+                if input != data {
+                    return Err(JsonRpcError::invalid_params());
+                }
+                Some(input)
+            }
+            (None, data) | (data, None) => data,
+        };
+        call.apply_signature_scheme()?;
+    }
+    Ok(calls)
+}
+
 #[rpc(
     method = "eth_simulateV1",
     ignore = "chain_id,max_response_size,call_gas_limit,simulation_gas_limit,max_simulated_calls,max_simulated_blocks"
@@ -185,23 +207,7 @@ pub async fn monad_simulate_v1<T: Triedb + TriedbPath>(
         .simulation
         .block_state_calls
         .iter()
-        .map(|bsc| {
-            let mut calls = bsc.calls.to_vec();
-            for call in calls.iter_mut() {
-                // Merge `data` and `input` fields (compatible with
-                // go-ethereum, see https://github.com/ethereum/go-ethereum/issues/15628).
-                call.input.input = match (call.input.input.take(), call.input.data.take()) {
-                    (Some(input), Some(data)) => {
-                        if input != data {
-                            return Err(JsonRpcError::invalid_params());
-                        }
-                        Some(input)
-                    }
-                    (None, data) | (data, None) => data,
-                };
-            }
-            Ok(calls)
-        })
+        .map(|bsc| normalize_simulation_calls(&bsc.calls))
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut accumulated_gas: U256 = U256::ZERO;
@@ -310,7 +316,7 @@ mod tests {
     use monad_types::SeqNum;
     use serde_json::from_str;
 
-    use super::{fill_simulation_gas_params, MonadSimulateParams};
+    use super::{fill_simulation_gas_params, normalize_simulation_calls, MonadSimulateParams};
     use crate::{
         handlers::eth::call::{CallRequest, GasPriceDetails},
         types::eth_json::{BlockTagOrHash, BlockTags},
@@ -411,6 +417,59 @@ mod tests {
                 assert_eq!(header, parent_header);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn simulation_applies_signature_schemes_before_gas_filling() {
+        let triedb = MockTriedb::default();
+        let block_key = BlockKey::Finalized(FinalizedBlockKey(SeqNum(0)));
+        let header = Header {
+            base_fee_per_gas: Some(1000),
+            gas_limit: 1000,
+            ..Default::default()
+        };
+        let parent_base_fee = U256::from(1000);
+        let block_override = BlockOverride::default();
+        let state_overrides = StateOverrideSet::default();
+        let call =
+            |json: serde_json::Value| -> CallRequest { serde_json::from_value(json).unwrap() };
+
+        // A scheme implies type 0x40, so a fee cap beyond u128 is invalid, as with an explicit
+        // type, rather than reduced to the base fee first
+        let too_high = serde_json::json!({
+            "signatureScheme": "0x1",
+            "maxFeePerGas": "0x100000000000000000000000000000000",
+            "maxPriorityFeePerGas": "0x0"
+        });
+        let mut explicit = too_high.clone();
+        explicit["type"] = serde_json::json!("0x40");
+        for json in [too_high, explicit] {
+            let mut calls = normalize_simulation_calls(&[call(json.clone())]).unwrap();
+            assert_eq!(
+                calls[0].transaction_type,
+                Some(U8::from(monad_transaction::MONAD_TX_TYPE))
+            );
+            let err = fill_simulation_gas_params(
+                &triedb,
+                block_key,
+                &mut calls,
+                &mut header.clone(),
+                &parent_base_fee,
+                (&block_override, &state_overrides),
+                100,
+                false,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, -32602, "{json}");
+        }
+
+        // An unknown scheme is invalid before any gas filling reads state
+        let unknown = call(serde_json::json!({"signatureScheme": "0xff", "maxFeePerGas": "0x1"}));
+        assert_eq!(
+            normalize_simulation_calls(&[unknown]).unwrap_err().code,
+            -32602
+        );
     }
 
     #[tokio::test]

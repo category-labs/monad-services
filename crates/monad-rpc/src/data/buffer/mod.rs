@@ -531,6 +531,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_buffer_lookups_preserve_the_receipt_and_hash_only_block() {
+        use alloy_eips::Encodable2718;
         use alloy_primitives::{Signature, U256};
         use monad_transaction::{TxMonad, TxType};
         use monad_triedb_utils::mock_triedb::MockTriedb;
@@ -541,26 +542,43 @@ mod tests {
         };
 
         let block_hash = B256::repeat_byte(3);
-        let mut event = create_test_block_event(1, block_hash, &[0, 0]);
+        let mut event = create_test_block_event(1, block_hash, &[0, 0, 0]);
         let EventServerEvent::Block { transactions, .. } = &mut event else {
             unreachable!()
         };
-        let mut expected_txs = Vec::new();
-        let mut expected_receipts = Vec::new();
-        for ((cached_tx, cached_receipt, _), access_list) in Arc::make_mut(transactions)
-            .iter_mut()
-            .zip([None, Some(Default::default())])
-        {
-            let env: TxEnvelope = TxMonad {
+        // Two ECDSA-signed native transactions and a FLEX_AUTH one with an ML-DSA-65 key
+        let ecdsa = |access_list| -> TxEnvelope {
+            TxMonad {
                 chain_id: 1,
                 gas_limit: 21_000,
                 access_list,
                 ..Default::default()
             }
             .into_signed(Signature::new(U256::ONE, U256::ONE, false))
-            .into();
+            .into()
+        };
+        let pp = alloy_primitives::Bytes::from(vec![0x5a; 1952]);
+        let flex: TxEnvelope = TxMonad {
+            chain_id: 1,
+            gas_limit: 21_000,
+            sender: Some(monad_transaction::flex::address(1, &pp)),
+            ..Default::default()
+        }
+        .into_flex_signed(monad_transaction::FlexAuth {
+            scheme_id: 1,
+            pp,
+            auth_data: vec![0; 3309].into(),
+        })
+        .into();
+        let envelopes = [ecdsa(None), ecdsa(Some(Default::default())), flex];
+        let mut expected_txs = Vec::new();
+        let mut expected_receipts = Vec::new();
+        for ((cached_tx, cached_receipt, _), env) in Arc::make_mut(transactions)
+            .iter_mut()
+            .zip(envelopes.clone())
+        {
             let hash = *env.hash();
-            let sender = env.recover_signer().unwrap();
+            let sender = env.committed_sender().unwrap();
             let tx = monad_transaction::rpc::Transaction {
                 inner: Recovered::new_unchecked(env, sender),
                 ..cached_tx.value().clone()
@@ -579,10 +597,7 @@ mod tests {
             assert_eq!(json["accessList"], serde_json::json!([]));
             assert_eq!(json["authorizationList"], serde_json::json!([]));
             assert!(json.get("calls").is_none() && json.get("feePayer").is_none());
-            assert_eq!(
-                serde_json::from_value::<monad_transaction::rpc::Transaction>(json).unwrap(),
-                tx
-            );
+            assert_projection(&json, &tx);
             expected_txs.push(tx);
             expected_receipts.push(receipt);
         }
@@ -596,6 +611,15 @@ mod tests {
             assert_eq!(
                 view.get_transaction_by_hash(&hashes[index]).as_ref(),
                 Some(tx)
+            );
+            // debug_getRawTransaction re-encodes this envelope: the committed bytes, key and
+            // signature included
+            assert_eq!(
+                view.get_transaction_by_hash(&hashes[index])
+                    .unwrap()
+                    .inner
+                    .encoded_2718(),
+                envelopes[index].encoded_2718()
             );
             assert_eq!(
                 view.get_transaction_by_location(1, index as u64).as_ref(),
@@ -636,11 +660,29 @@ mod tests {
         {
             assert_eq!(tx["accessList"], serde_json::json!([]));
             assert_eq!(tx["authorizationList"], serde_json::json!([]));
-            assert_eq!(
-                serde_json::from_value::<monad_transaction::rpc::Transaction>(tx.clone()).unwrap(),
-                expected
-            );
+            assert_projection(tx, &expected);
         }
+    }
+
+    /// An ECDSA-signed transaction reads back from its JSON exactly. A FLEX_AUTH one reads back
+    /// as a projection with the committed hash and its sender as `from`, and zero signature
+    /// fields, since the eth namespace carries no key or signature.
+    fn assert_projection(json: &serde_json::Value, tx: &monad_transaction::rpc::Transaction) {
+        let decoded =
+            serde_json::from_value::<monad_transaction::rpc::Transaction>(json.clone()).unwrap();
+        if tx.inner.flex_auth().is_none() {
+            assert_eq!(&decoded, tx);
+            return;
+        }
+        for field in ["v", "r", "s", "yParity"] {
+            assert_eq!(json[field], serde_json::json!("0x0"), "{field}");
+        }
+        assert_eq!(decoded.inner.hash(), tx.inner.hash());
+        assert_eq!(decoded.inner.signer(), tx.inner.signer());
+        assert_eq!(
+            decoded.inner.inner().committed_sender().unwrap(),
+            tx.inner.signer()
+        );
     }
 
     fn create_test_block_event(

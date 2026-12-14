@@ -227,7 +227,11 @@ async fn read_finalized_block(
                 .checked_sub(previous_cumulative_gas_used)
                 .ok_or_else(|| eyre::eyre!("receipt cumulative gas used decreases"))?;
             previous_cumulative_gas_used = cumulative_gas_used;
-            let signature = tx.tx.signature();
+            // A FLEX_AUTH transaction has no ECDSA signature; the eth namespace shows zeros
+            let (r, s, y_parity) = tx.tx.signature().map_or(
+                (U256::ZERO, U256::ZERO, false),
+                |signature| (signature.r(), signature.s(), signature.v()),
+            );
             let frames = trace_groups.into_iter().flatten().collect::<Vec<_>>();
             let depths = frames
                 .iter()
@@ -308,9 +312,9 @@ async fn read_finalized_block(
                     input: tx.tx.input().clone(),
                     value: tx.tx.value(),
                     gas: tx.tx.gas_limit(),
-                    r: signature.r(),
-                    s: signature.s(),
-                    y_parity: signature.v(),
+                    r,
+                    s,
+                    y_parity,
                     logs_bloom: *receipt.receipt.logs_bloom(),
                     status: receipt.receipt.status(),
                     gas_used,

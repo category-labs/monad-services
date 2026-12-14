@@ -514,7 +514,7 @@ mod tests {
         let signature = signer
             .sign_hash_sync(&transaction.signature_hash())
             .unwrap();
-        let submitted = transaction.encode_submission(&signature);
+        let submitted = transaction.encode_submission(&signature.into());
         let signed: TxEnvelope = transaction.into_signed(signature).into();
         let decode = |raw: &[u8], chain| {
             super::validate_and_decode_tx(
@@ -593,8 +593,10 @@ mod tests {
         for (fields, extra, with_aux, async_code, sync_code) in [
             (call, Some(0x05), false, -32010, -32010),
             (call, Some(0x0d), false, -32010, -32010),
-            (partial, Some(0x0b), false, -32010, -32010),
             (partial, Some(0x21), true, -32010, -32010),
+            // FLEX_AUTH and SENDER are supported, so malformed values are malformed bytes
+            (call, Some(0x0b), false, -32602, 5),
+            (call, Some(0x0c), false, -32602, 5),
             (partial, None, false, -32602, 5),
             (call, None, true, -32602, 5),
             (&[0x01, 0x02, 0x03][..], None, false, -32602, 5),
@@ -612,8 +614,75 @@ mod tests {
         }
     }
 
+    /// A FLEX_AUTH submission with an ML-DSA-65 key and a placeholder signature: the RPC
+    /// decodes and forwards it, and the pool verifies the signature.
+    fn flex_submission(extra: Option<u8>, auxiliary: &[u8]) -> Vec<u8> {
+        let pp = vec![0x5a; 1952];
+        let flex_auth = rlp_list(
+            &[
+                alloy_rlp::encode(1u8),
+                alloy_rlp::encode(alloy_primitives::Bytes::from(pp.clone())),
+                alloy_rlp::encode(alloy_primitives::Bytes::from(vec![0u8; 3309])),
+            ]
+            .concat(),
+        );
+        let call: Vec<u8> = [
+            rlp_list(&[vec![0x08], alloy_rlp::encode(Address::repeat_byte(0x11))].concat()),
+            rlp_list(&[0x09, 0x80]),
+            rlp_list(&[0x0a, 0x80]),
+        ]
+        .concat();
+        let mut features = vec![
+            (0x01, alloy_rlp::encode(0u64)),
+            (0x02, alloy_rlp::encode(21_000u64)),
+            (0x03, rlp_list(&call)),
+            (0x07, rlp_list(&[0x80, 1])),
+            (0x0b, flex_auth),
+            (
+                0x0c,
+                alloy_rlp::encode(monad_transaction::flex::address(1, &pp)),
+            ),
+        ];
+        if let Some(key) = extra {
+            features.push((key, rlp_list(&[])));
+        }
+        let features: Vec<u8> = features
+            .into_iter()
+            .flat_map(|(key, value)| rlp_list(&[vec![key], value].concat()))
+            .collect();
+        let body = [
+            alloy_rlp::encode(20143u64),
+            rlp_list(&features),
+            auxiliary.to_vec(),
+        ]
+        .concat();
+        [vec![monad_transaction::MONAD_TX_TYPE], rlp_list(&body)].concat()
+    }
+
+    #[test]
+    fn flex_auth_submission_returns_the_canonical_hash() {
+        use alloy_primitives::keccak256;
+
+        let raw = flex_submission(None, &[0xc0]);
+        let tx = super::validate_and_decode_tx(&raw, 20143, false, JsonRpcError::txn_decode_error)
+            .unwrap();
+        assert!(tx.flex_auth().is_some());
+        assert_eq!(*tx.hash(), keccak256(tx.encoded_2718()));
+        assert_ne!(*tx.hash(), keccak256(&raw));
+        assert_eq!(
+            tx.committed_sender().unwrap(),
+            monad_transaction::flex::address(1, &[0x5a; 1952])
+        );
+        assert_eq!(
+            super::validate_and_decode_tx(&raw, 143, false, JsonRpcError::txn_decode_error)
+                .unwrap_err()
+                .code,
+            -32003
+        );
+    }
+
     #[tokio::test]
-    async fn raw_send_methods_distinguish_flex_auth_from_malformed_submissions() {
+    async fn raw_send_methods_keep_deferred_features_unsupported_next_to_flex_auth() {
         let txpool = EthTxPoolBridgeClient::for_testing();
         let ring = SnapshotEventRing::new_from_zstd_bytes(
             "TEST",
@@ -622,36 +691,21 @@ mod tests {
         )
         .unwrap();
         let events = EventServer::start_for_testing(ring);
-        // No ECDSA feature: FLEX_AUTH (0x0b) and SENDER (0x0c) follow the gas bid.
-        let features = alloy_primitives::hex::decode(
-            "c20180c402825208cb03c9c20880c20980c20a80c407c28001c20bc0d60c941111111111111111111111111111111111111111"
-        ).unwrap();
-        for (aux, async_code, sync_code) in [
-            (&[0xc0][..], -32010, -32010),
-            (&[0xc3, 0xc2, 0x01, 0x12], -32010, -32010),
-            (&[0xc1, 0x01], -32602, 5),
+        for (extra, auxiliary, async_code, sync_code) in [
+            // AUTH_LIST_FLEX is deferred, with or without an auxiliary witness
+            (Some(0x0d), &[0xc0][..], -32010, -32010),
+            (Some(0x0d), &[0xc3, 0xc2, 0x01, 0x12][..], -32010, -32010),
+            // Level 1 features take no auxiliary data
+            (None, &[0xc3, 0xc2, 0x01, 0x12][..], -32602, 5),
+            (None, &[0xc1, 0x01][..], -32602, 5),
         ] {
-            let mut fields = vec![1]; // chain ID
-            alloy_rlp::Header {
-                list: true,
-                payload_length: features.len(),
-            }
-            .encode(&mut fields);
-            fields.extend_from_slice(&features);
-            fields.extend_from_slice(aux);
-            let mut raw = vec![0x40];
-            alloy_rlp::Header {
-                list: true,
-                payload_length: fields.len(),
-            }
-            .encode(&mut raw);
-            raw.extend_from_slice(&fields);
+            let raw = flex_submission(extra, auxiliary);
             let submitted = monad_eth_sendRawTransaction(
                 &txpool,
                 MonadEthSendRawTransactionParams {
                     hex_tx: UnformattedData(raw.clone()),
                 },
-                1,
+                20143,
                 true,
             )
             .await
@@ -663,15 +717,18 @@ mod tests {
                     hex_tx: UnformattedData(raw),
                     timeout_ms: Some(2000),
                 },
-                1,
+                20143,
                 true,
                 2000,
                 30000,
             )
             .await
             .unwrap_err();
-            assert_eq!(submitted.code, async_code);
-            assert_eq!(sync.code, sync_code);
+            assert_eq!(
+                (submitted.code, sync.code),
+                (async_code, sync_code),
+                "feature {extra:?}, auxiliary {auxiliary:?}"
+            );
         }
     }
 
@@ -857,7 +914,7 @@ mod tests {
             max_fee_per_gas: 200,
             ..Default::default()
         };
-        let raw = tx.encode_submission(&Signature::new(U256::ONE, U256::ONE, false));
+        let raw = tx.encode_submission(&Signature::new(U256::ONE, U256::ONE, false).into());
         for decode_error in [JsonRpcError::txn_decode_error as fn() -> _, || {
             JsonRpcError::new(ErrorCode::TransactionUnready)
         }] {
