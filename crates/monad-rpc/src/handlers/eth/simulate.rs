@@ -15,13 +15,14 @@
 
 use std::ops::Add;
 
-use alloy_consensus::{Header, TxEnvelope};
+use alloy_consensus::Header;
 use alloy_primitives::{U256, U64};
 use monad_ethcall::{
     overrides::{BlockOverride, StateOverrideSet},
     MonadExecutor,
 };
 use monad_rpc_docs::rpc;
+use monad_transaction::TxEnvelope;
 use monad_triedb_utils::triedb_env::{BlockKey, Triedb, TriedbPath};
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -300,7 +301,7 @@ pub async fn monad_simulate_v1<T: Triedb + TriedbPath>(
 #[cfg(test)]
 mod tests {
     use alloy_consensus::Header;
-    use alloy_primitives::{Address, U256, U64};
+    use alloy_primitives::{Address, U256, U64, U8};
     use monad_ethcall::overrides::{BlockOverride, StateOverrideObject, StateOverrideSet};
     use monad_triedb_utils::{
         mock_triedb::MockTriedb,
@@ -364,6 +365,16 @@ mod tests {
                         gas: Some(U256::from(42)),
                         ..Default::default()
                     },
+                    CallRequest {
+                        transaction_type: Some(U8::from(monad_transaction::MONAD_TX_TYPE)),
+                        chain_id: Some(U64::from(monad_transaction::MONAD_DEVNET_CHAIN_ID)),
+                        access_list: Some(Default::default()),
+                        gas_price_details: GasPriceDetails::Eip1559 {
+                            max_fee_per_gas: Some(base_fee + U256::from(10)),
+                            max_priority_fee_per_gas: Some(U256::from(5)),
+                        },
+                        ..Default::default()
+                    },
                 ];
 
                 let resolved_base_fee = fill_simulation_gas_params(
@@ -388,6 +399,15 @@ mod tests {
                     assert_eq!(call.gas, Some(U256::from(100)));
                 }
                 assert_eq!(calls[3].gas, Some(U256::from(42)));
+                let super::TxEnvelope::Monad(native) =
+                    super::TxEnvelope::try_from(calls[4].clone()).unwrap()
+                else {
+                    panic!("expected a native simulation transaction");
+                };
+                assert_eq!(native.tx().gas_limit, 100);
+                assert_eq!(native.tx().max_fee_per_gas, base_fee.to::<u128>() + 5);
+                assert_eq!(native.tx().max_priority_fee_per_gas, 5);
+                assert_eq!(native.tx().access_list, Some(Default::default()));
                 assert_eq!(header, parent_header);
             }
         }

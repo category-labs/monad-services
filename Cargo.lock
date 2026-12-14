@@ -376,7 +376,7 @@ dependencies = [
  "c-kzg",
  "derive_more",
  "either",
- "k256",
+ "k256 0.13.4",
  "once_cell",
  "rand 0.8.5",
  "secp256k1 0.30.0",
@@ -440,7 +440,7 @@ dependencies = [
  "alloy-rlp",
  "arbitrary",
  "borsh",
- "k256",
+ "k256 0.13.4",
  "rand 0.8.5",
  "serde",
  "thiserror 2.0.21",
@@ -480,7 +480,7 @@ dependencies = [
  "either",
  "serde",
  "serde_with",
- "sha2",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -565,7 +565,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "indexmap 2.12.1",
  "itoa",
- "k256",
+ "k256 0.13.4",
  "keccak-asm",
  "paste",
  "proptest",
@@ -691,7 +691,7 @@ dependencies = [
  "auto_impl",
  "either",
  "elliptic-curve 0.13.8",
- "k256",
+ "k256 0.13.4",
  "thiserror 2.0.21",
 ]
 
@@ -706,7 +706,7 @@ dependencies = [
  "alloy-primitives",
  "alloy-signer",
  "async-trait",
- "k256",
+ "k256 0.13.4",
  "rand 0.8.5",
  "thiserror 2.0.21",
 ]
@@ -1375,7 +1375,7 @@ dependencies = [
  "lru 0.16.3",
  "percent-encoding",
  "regex-lite",
- "sha2",
+ "sha2 0.10.9",
  "tracing",
  "url",
 ]
@@ -1474,7 +1474,7 @@ dependencies = [
  "p256",
  "percent-encoding",
  "ring",
- "sha2",
+ "sha2 0.10.9",
  "subtle",
  "time",
  "tracing",
@@ -1509,7 +1509,7 @@ dependencies = [
  "md-5",
  "pin-project-lite",
  "sha1 0.10.6",
- "sha2",
+ "sha2 0.10.9",
  "tracing",
 ]
 
@@ -1700,6 +1700,12 @@ name = "base16ct"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf"
+
+[[package]]
+name = "base16ct"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
 
 [[package]]
 name = "base64"
@@ -2249,6 +2255,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmov"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
 name = "colorchoice"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2393,6 +2405,12 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "cpubits"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae"
 
 [[package]]
 name = "cpufeatures"
@@ -2590,6 +2608,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypto-bigint"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c20ddcb723ddbfd26159cd407e040dcfd3b07b1021a0d9548a8a63d3bdd47ddd"
+dependencies = [
+ "cpubits",
+ "ctutils",
+ "hybrid-array",
+ "num-traits",
+ "rand_core 0.10.1",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2606,6 +2639,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -2616,6 +2650,16 @@ checksum = "eb2a7d3066da2de787b7f032c736763eb7ae5d355f81a68bab2675a96008b0bf"
 dependencies = [
  "lab",
  "phf",
+]
+
+[[package]]
+name = "ctutils"
+version = "0.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
+dependencies = [
+ "cmov",
+ "subtle",
 ]
 
 [[package]]
@@ -2765,6 +2809,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 dependencies = [
  "const-oid 0.9.6",
+ "zeroize",
+]
+
+[[package]]
+name = "der"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004"
+dependencies = [
+ "const-oid 0.10.2",
  "zeroize",
 ]
 
@@ -3004,6 +3058,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "elliptic-curve"
+version = "0.14.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
+dependencies = [
+ "base16ct 1.0.0",
+ "crypto-bigint 0.7.12",
+ "crypto-common 0.2.2",
+ "ff 0.14.0",
+ "group 0.14.0",
+ "hybrid-array",
+ "rand_core 0.10.1",
+ "sec1 0.8.1",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3154,6 +3226,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0b50bfb653653f9ca9095b427bed08ab8d75a137839d9ad64eb11810d5b6393"
 dependencies = [
  "rand_core 0.6.4",
+ "subtle",
+]
+
+[[package]]
+name = "ff"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
+dependencies = [
+ "rand_core 0.10.1",
  "subtle",
 ]
 
@@ -3500,6 +3582,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "group"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4"
+dependencies = [
+ "ff 0.14.0",
+ "rand_core 0.10.1",
+ "subtle",
+]
+
+[[package]]
 name = "h2"
 version = "0.3.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3552,6 +3645,16 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "zerocopy",
+]
+
+[[package]]
+name = "hash2curve"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1eaf40612d7d854743e7189228a6d528f0f6e8502cf6a0cb831d28a218b7f3f6"
+dependencies = [
+ "digest 0.11.3",
+ "elliptic-curve 0.14.3",
 ]
 
 [[package]]
@@ -3807,7 +3910,9 @@ version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
+ "subtle",
  "typenum",
+ "zeroize",
 ]
 
 [[package]]
@@ -4336,8 +4441,21 @@ dependencies = [
  "elliptic-curve 0.13.8",
  "once_cell",
  "serdect",
- "sha2",
- "signature 2.2.0",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "k256"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93f50113171a713f4a4231ef82eb26703607139b35dcb56241f0ceab2ae1f7d8"
+dependencies = [
+ "cpubits",
+ "elliptic-curve 0.14.3",
+ "hash2curve",
+ "primeorder",
+ "sha2 0.11.3",
+ "wnaf",
 ]
 
 [[package]]
@@ -4758,6 +4876,7 @@ dependencies = [
  "monad-compress",
  "monad-eth-testutil",
  "monad-eth-types",
+ "monad-transaction",
  "monad-triedb-utils",
  "monad-types",
  "mongodb",
@@ -4782,7 +4901,7 @@ dependencies = [
 [[package]]
 name = "monad-bls"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-rlp",
  "bitvec",
@@ -4798,7 +4917,7 @@ dependencies = [
 [[package]]
 name = "monad-build"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad?rev=56d1a0169a28fab87568a28e65a5cf09c8043060#56d1a0169a28fab87568a28e65a5cf09c8043060"
 dependencies = [
  "bindgen 0.71.1",
  "cargo_metadata",
@@ -4809,7 +4928,7 @@ dependencies = [
 [[package]]
 name = "monad-chain-config"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "monad-eth-types",
  "monad-types",
@@ -4821,7 +4940,7 @@ dependencies = [
 [[package]]
 name = "monad-compress"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "brotli",
  "bytes",
@@ -4833,7 +4952,7 @@ dependencies = [
 [[package]]
 name = "monad-consensus"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-rlp",
  "lru 0.16.3",
@@ -4849,7 +4968,7 @@ dependencies = [
 [[package]]
 name = "monad-consensus-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
@@ -4871,20 +4990,20 @@ dependencies = [
 [[package]]
 name = "monad-crypto"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-rlp",
  "blake3",
  "hex",
  "serde",
- "sha2",
+ "sha2 0.10.9",
  "zerocopy",
 ]
 
 [[package]]
 name = "monad-cxx"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad?rev=56d1a0169a28fab87568a28e65a5cf09c8043060#56d1a0169a28fab87568a28e65a5cf09c8043060"
 dependencies = [
  "monad-build",
  "tracing",
@@ -4893,7 +5012,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-block-policy"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -4906,6 +5025,7 @@ dependencies = [
  "monad-execution-state-read",
  "monad-system-calls",
  "monad-tfm",
+ "monad-transaction",
  "monad-types",
  "monad-validator",
  "serde",
@@ -4916,7 +5036,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-testutil"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -4931,6 +5051,7 @@ dependencies = [
  "monad-secp",
  "monad-testutil",
  "monad-tfm",
+ "monad-transaction",
  "monad-types",
  "monad-validator",
  "monad-version",
@@ -4940,7 +5061,7 @@ dependencies = [
 [[package]]
 name = "monad-eth-txpool-ipc"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-rlp",
  "bincode",
@@ -4955,25 +5076,26 @@ dependencies = [
 [[package]]
 name = "monad-eth-txpool-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
- "alloy-consensus",
  "alloy-primitives",
  "alloy-rlp",
  "monad-eth-block-policy",
+ "monad-transaction",
  "serde",
 ]
 
 [[package]]
 name = "monad-eth-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
  "alloy-primitives",
  "alloy-rlp",
  "monad-crypto",
+ "monad-transaction",
  "monad-types",
  "serde",
  "serde_with",
@@ -4982,7 +5104,7 @@ dependencies = [
 [[package]]
 name = "monad-ethcall"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad?rev=56d1a0169a28fab87568a28e65a5cf09c8043060#56d1a0169a28fab87568a28e65a5cf09c8043060"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -4993,6 +5115,7 @@ dependencies = [
  "hex",
  "monad-build",
  "monad-cxx",
+ "monad-transaction",
  "serde",
  "tracing",
 ]
@@ -5000,7 +5123,7 @@ dependencies = [
 [[package]]
 name = "monad-event-ring"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad?rev=56d1a0169a28fab87568a28e65a5cf09c8043060#56d1a0169a28fab87568a28e65a5cf09c8043060"
 dependencies = [
  "build-rs",
  "libc",
@@ -5010,7 +5133,7 @@ dependencies = [
 [[package]]
 name = "monad-exec-events"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad?rev=56d1a0169a28fab87568a28e65a5cf09c8043060#56d1a0169a28fab87568a28e65a5cf09c8043060"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -5019,21 +5142,24 @@ dependencies = [
  "itertools 0.10.5",
  "monad-build",
  "monad-event-ring",
+ "monad-transaction",
  "serde",
  "strum 0.27.2",
  "tracing",
+ "zstd",
 ]
 
 [[package]]
 name = "monad-execution-state-read"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
  "monad-crypto",
  "monad-eth-types",
  "monad-tfm",
+ "monad-transaction",
  "monad-types",
  "monad-validator",
  "serde",
@@ -5043,7 +5169,7 @@ dependencies = [
 [[package]]
 name = "monad-executor"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "bytes",
  "hdrhistogram",
@@ -5055,7 +5181,7 @@ dependencies = [
 [[package]]
 name = "monad-metrics"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "actix-web",
  "clap",
@@ -5072,7 +5198,7 @@ dependencies = [
 [[package]]
 name = "monad-node-config"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-primitives",
  "monad-bls",
@@ -5089,7 +5215,7 @@ dependencies = [
 [[package]]
 name = "monad-peer-score"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "humantime",
  "lru 0.16.3",
@@ -5101,7 +5227,7 @@ dependencies = [
 [[package]]
 name = "monad-pprof"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "actix-server",
  "actix-web",
@@ -5235,9 +5361,11 @@ dependencies = [
  "alloy-signer",
  "alloy-signer-local",
  "arbitrary",
+ "arrayvec",
  "async-stream",
  "async-trait",
  "auto_impl",
+ "awc",
  "bytes",
  "clap",
  "criterion",
@@ -5251,6 +5379,7 @@ dependencies = [
  "itertools 0.13.0",
  "monad-archive",
  "monad-chain-config",
+ "monad-eth-block-policy",
  "monad-eth-testutil",
  "monad-eth-txpool-ipc",
  "monad-eth-txpool-types",
@@ -5263,6 +5392,7 @@ dependencies = [
  "monad-pprof",
  "monad-rpc-docs",
  "monad-tracing-timing",
+ "monad-transaction",
  "monad-triedb-utils",
  "monad-types",
  "monad-version",
@@ -5313,27 +5443,27 @@ dependencies = [
 [[package]]
 name = "monad-secp"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
  "alloy-rlp",
  "hex",
- "k256",
+ "k256 0.14.0",
  "monad-crypto",
  "monad-eth-types",
+ "monad-transaction",
  "rand 0.8.5",
  "secp256k1 0.31.1",
  "serde",
  "serde_with",
- "sha2",
  "zeroize",
 ]
 
 [[package]]
 name = "monad-system-calls"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5345,6 +5475,7 @@ dependencies = [
  "monad-consensus-types",
  "monad-crypto",
  "monad-eth-types",
+ "monad-transaction",
  "monad-types",
  "monad-validator",
  "tracing",
@@ -5353,7 +5484,7 @@ dependencies = [
 [[package]]
 name = "monad-testutil"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-rlp",
  "monad-consensus",
@@ -5368,7 +5499,7 @@ dependencies = [
 [[package]]
 name = "monad-tfm"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-primitives",
 ]
@@ -5376,7 +5507,7 @@ dependencies = [
 [[package]]
 name = "monad-tracing-timing"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "opentelemetry",
  "quanta",
@@ -5385,9 +5516,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "monad-transaction"
+version = "0.1.0"
+source = "git+https://github.com/category-labs/monad?rev=56d1a0169a28fab87568a28e65a5cf09c8043060#56d1a0169a28fab87568a28e65a5cf09c8043060"
+dependencies = [
+ "alloy-consensus",
+ "alloy-eips",
+ "alloy-network-primitives",
+ "alloy-primitives",
+ "alloy-rlp",
+ "alloy-rpc-types",
+ "alloy-serde",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "monad-triedb"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad?rev=56d1a0169a28fab87568a28e65a5cf09c8043060#56d1a0169a28fab87568a28e65a5cf09c8043060"
 dependencies = [
  "futures",
  "monad-build",
@@ -5398,7 +5545,7 @@ dependencies = [
 [[package]]
 name = "monad-triedb-utils"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5410,6 +5557,7 @@ dependencies = [
  "monad-eth-types",
  "monad-execution-state-read",
  "monad-secp",
+ "monad-transaction",
  "monad-triedb",
  "monad-types",
  "tokio",
@@ -5419,7 +5567,7 @@ dependencies = [
 [[package]]
 name = "monad-types"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
@@ -5435,7 +5583,7 @@ dependencies = [
 [[package]]
 name = "monad-validator"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
@@ -5453,7 +5601,7 @@ dependencies = [
 [[package]]
 name = "monad-version"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad-bft?rev=4d03eac861510cb0c09f80221e55b5ac430d09d0#4d03eac861510cb0c09f80221e55b5ac430d09d0"
+source = "git+https://github.com/category-labs/monad-bft?rev=8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c#8e133f4022ea8efb80b6e3cb85e1ff6ac3939c7c"
 
 [[package]]
 name = "mongocrypt"
@@ -5506,7 +5654,7 @@ dependencies = [
  "serde_bytes",
  "serde_with",
  "sha1 0.10.6",
- "sha2",
+ "sha2 0.10.9",
  "socket2 0.6.1",
  "stringprep",
  "strsim",
@@ -5956,7 +6104,7 @@ checksum = "51f44edd08f51e2ade572f141051021c5af22677e42b7dd28a88155151c33594"
 dependencies = [
  "ecdsa 0.14.8",
  "elliptic-curve 0.12.3",
- "sha2",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -6120,7 +6268,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "602113b5b5e8621770cfd490cfd90b9f84ab29bd2b0e49ad83eb6d186cef2365"
 dependencies = [
  "pest",
- "sha2",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -6323,6 +6471,31 @@ checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
 dependencies = [
  "proc-macro2",
  "syn 2.0.113",
+]
+
+[[package]]
+name = "primefield"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c555a6e4eb7d4e158fcb028c835c3b8642206ddc279b5c6b202ef9a8bdb592f4"
+dependencies = [
+ "crypto-bigint 0.7.12",
+ "crypto-common 0.2.2",
+ "ff 0.14.0",
+ "rand_core 0.10.1",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "primeorder"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
+dependencies = [
+ "elliptic-curve 0.14.3",
+ "primefield",
+ "wnaf",
 ]
 
 [[package]]
@@ -7332,6 +7505,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sec1"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d56d437c2f19203ce5f7122e507831de96f3d2d4d3be5af44a0b0a09d8a80e4d"
+dependencies = [
+ "base16ct 1.0.0",
+ "ctutils",
+ "der 0.8.3",
+ "hybrid-array",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "secp256k1"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7607,6 +7794,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.0",
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "sha3"
 version = "0.10.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7851,7 +8049,7 @@ dependencies = [
  "memchr",
  "percent-encoding",
  "serde",
- "sha2",
+ "sha2 0.10.9",
  "smallvec",
  "thiserror 2.0.21",
  "tokio",
@@ -7888,7 +8086,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "sqlx-core",
  "sqlx-sqlite",
  "syn 2.0.113",
@@ -8194,7 +8392,7 @@ dependencies = [
  "pest",
  "pest_derive",
  "phf",
- "sha2",
+ "sha2 0.10.9",
  "signal-hook",
  "siphasher",
  "terminfo",
@@ -9152,7 +9350,7 @@ checksum = "692daff6d93d94e29e4114544ef6d5c942a7ed998b37abdc19b17136ea428eb7"
 dependencies = [
  "getrandom 0.3.4",
  "mac_address",
- "sha2",
+ "sha2 0.10.9",
  "thiserror 1.0.69",
  "uuid",
 ]
@@ -9646,6 +9844,18 @@ dependencies = [
  "serde_json",
  "unicode-xid",
  "wasmparser",
+]
+
+[[package]]
+name = "wnaf"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa"
+dependencies = [
+ "ff 0.14.0",
+ "group 0.14.0",
+ "hybrid-array",
+ "primefield",
 ]
 
 [[package]]

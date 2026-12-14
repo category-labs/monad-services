@@ -19,17 +19,72 @@ use std::{
     time::Duration,
 };
 
-use alloy_consensus::TxEnvelope;
 use alloy_primitives::{Address, TxHash};
 use dashmap::{DashMap, Entry};
-use monad_eth_txpool_types::{EthTxPoolEvent, EthTxPoolEventType, EthTxPoolSnapshot};
+use monad_eth_block_policy::validation::StaticValidationError;
+use monad_eth_txpool_types::{
+    EthTxPoolDropReason, EthTxPoolEvent, EthTxPoolEventType, EthTxPoolSnapshot,
+};
+use monad_transaction::TxEnvelope;
 use tokio::time::Instant;
 
 use super::TxStatus;
 
 const TX_EVICT_DURATION_SECONDS: u64 = 15 * 60;
 
-pub(super) type EthTxPoolBridgeEvictionQueue = VecDeque<(Instant, TxHash)>;
+/// Hashes in the order their status entries expire.
+///
+/// A retry renews its hash's deadline by queueing the hash again. The older entry stays
+/// queued, so `superseded` counts the entries cleanup must skip for that hash.
+#[derive(Default)]
+pub(super) struct EthTxPoolBridgeEvictionQueue {
+    entries: VecDeque<(Instant, TxHash)>,
+    superseded: HashMap<TxHash, usize>,
+}
+
+impl EthTxPoolBridgeEvictionQueue {
+    fn push(&mut self, at: Instant, hash: TxHash) {
+        self.entries.push_back((at, hash));
+    }
+
+    fn renew(&mut self, at: Instant, hash: TxHash) {
+        *self.superseded.entry(hash).or_default() += 1;
+        self.push(at, hash);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.superseded.clear();
+    }
+
+    /// Pops the next hash whose latest deadline has passed.
+    fn pop_expired(&mut self, now: Instant) -> Option<TxHash> {
+        while let Some(&(at, hash)) = self.entries.front() {
+            if now.duration_since(at) < Duration::from_secs(TX_EVICT_DURATION_SECONDS) {
+                return None;
+            }
+
+            self.entries.pop_front();
+
+            let Some(superseded) = self.superseded.get_mut(&hash) else {
+                return Some(hash);
+            };
+
+            *superseded -= 1;
+
+            if *superseded == 0 {
+                self.superseded.remove(&hash);
+            }
+        }
+
+        None
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
 pub(super) type TxStatusReceiverSender =
     tokio::sync::oneshot::Sender<tokio::sync::watch::Receiver<TxStatus>>;
 
@@ -108,7 +163,26 @@ impl EthTxPoolBridgeState {
 
         match self.status.entry(hash) {
             Entry::Occupied(mut o) => {
-                let mut receiver = o.get_mut().subscribe();
+                if tx.as_monad().is_some()
+                    && matches!(
+                        *o.get().borrow(),
+                        TxStatus::Dropped {
+                            reason: EthTxPoolDropReason::NotWellFormed(
+                                StaticValidationError::UnsupportedTransactionType
+                            )
+                        }
+                    )
+                {
+                    // A fork can enable this type between submissions. The previous
+                    // callers must still see the pool's decision for their attempt.
+                    let (sender, receiver) = tokio::sync::watch::channel(TxStatus::Unknown);
+                    o.insert(sender);
+                    // The retry gets a full eviction period, like a first submission.
+                    eviction_queue.renew(Instant::now(), hash);
+                    let _ = tx_status_recv_send.send(receiver);
+                    return true;
+                }
+                let mut receiver = o.get().subscribe();
 
                 let known = match &*receiver.borrow() {
                     TxStatus::Unknown => false,
@@ -130,7 +204,7 @@ impl EthTxPoolBridgeState {
                 let (sender, receiver) = tokio::sync::watch::channel(TxStatus::Unknown);
 
                 v.insert(sender);
-                eviction_queue.push_back((Instant::now(), hash));
+                eviction_queue.push(Instant::now(), hash);
 
                 let _ = tx_status_recv_send.send(receiver);
 
@@ -156,7 +230,7 @@ impl EthTxPoolBridgeState {
                     *tx_status = TxStatus::Tracked;
                     false
                 });
-                eviction_queue.push_back((now, *tx_hash));
+                eviction_queue.push(now, *tx_hash);
                 return true;
             }
 
@@ -174,7 +248,7 @@ impl EthTxPoolBridgeState {
         for tx_hash in txs {
             self.status
                 .insert(tx_hash, tokio::sync::watch::channel(TxStatus::Tracked).0);
-            eviction_queue.push_back((now, tx_hash));
+            eviction_queue.push(now, tx_hash);
         }
 
         // note that self.hash_addresses and self.address_hashes aren't populated for snapshots
@@ -194,7 +268,7 @@ impl EthTxPoolBridgeState {
                 }
                 Entry::Vacant(v) => {
                     v.insert(tokio::sync::watch::channel(tx_status).0);
-                    eviction_queue.push_back((now, tx_hash));
+                    eviction_queue.push(now, tx_hash);
                 }
             };
         };
@@ -228,15 +302,7 @@ impl EthTxPoolBridgeState {
     }
 
     pub(super) fn cleanup(&self, eviction_queue: &mut EthTxPoolBridgeEvictionQueue, now: Instant) {
-        while eviction_queue
-            .front()
-            .map(|entry| {
-                now.duration_since(entry.0) >= Duration::from_secs(TX_EVICT_DURATION_SECONDS)
-            })
-            .unwrap_or_default()
-        {
-            let (_, hash) = eviction_queue.pop_front().unwrap();
-
+        while let Some(hash) = eviction_queue.pop_expired(now) {
             if self.status.remove(&hash).is_none() {
                 continue;
             }
@@ -256,12 +322,12 @@ impl EthTxPoolBridgeState {
 mod test {
     use std::{collections::HashSet, time::Duration};
 
-    use alloy_consensus::{transaction::SignerRecoverable, TxEnvelope};
     use monad_eth_testutil::{make_legacy_tx, S1};
     use monad_eth_txpool_types::{
         EthTxPoolDropReason, EthTxPoolEvent, EthTxPoolEventType, EthTxPoolEvictReason,
         EthTxPoolSnapshot,
     };
+    use monad_transaction::TxEnvelope;
     use tokio::time::Instant;
 
     use super::EthTxPoolBridgeStateView;
@@ -303,6 +369,56 @@ mod test {
 
         assert_eq!(state.status.len(), 1);
         assert_eq!(state_view.status.len(), 1);
+    }
+
+    #[test]
+    fn native_submission_rechecks_a_cached_type_rejection() {
+        use alloy_consensus::SignableTransaction;
+        use alloy_primitives::{Signature, U256};
+        use monad_eth_block_policy::validation::StaticValidationError;
+        use monad_transaction::TxMonad;
+
+        let (state, _, mut queue, ethereum) = setup();
+        let native: TxEnvelope = TxMonad::default()
+            .into_signed(Signature::new(U256::ONE, U256::ONE, false))
+            .into();
+        let unsupported =
+            EthTxPoolDropReason::NotWellFormed(StaticValidationError::UnsupportedTransactionType);
+        for (tx, reason, retry) in [
+            (&ethereum, unsupported, false),
+            (&native, EthTxPoolDropReason::InvalidSignature, false),
+            (&native, unsupported, true),
+        ] {
+            let hash = *tx.tx_hash();
+            state.handle_events(
+                &mut queue,
+                vec![EthTxPoolEvent {
+                    tx_hash: hash,
+                    action: EthTxPoolEventType::Drop { reason },
+                }],
+            );
+            let previous = state.status.get(&hash).unwrap().subscribe();
+            let (send, mut recv) = tokio::sync::oneshot::channel();
+            assert_eq!(state.add_tx(&mut queue, tx, send), retry);
+            let current = recv.try_recv().unwrap();
+            assert_eq!(*previous.borrow(), TxStatus::Dropped { reason });
+            if retry {
+                assert!(!current.same_channel(&previous));
+                assert_eq!(*current.borrow(), TxStatus::Unknown);
+                state.handle_events(
+                    &mut queue,
+                    vec![EthTxPoolEvent {
+                        tx_hash: hash,
+                        action: EthTxPoolEventType::Commit,
+                    }],
+                );
+                assert_eq!(*current.borrow(), TxStatus::Committed);
+                assert_eq!(*previous.borrow(), TxStatus::Dropped { reason });
+            } else {
+                assert!(current.same_channel(&previous));
+                assert_eq!(*current.borrow(), TxStatus::Dropped { reason });
+            }
+        }
     }
 
     #[tokio::test]
@@ -578,5 +694,64 @@ mod test {
             assert_eq!(eviction_queue.len(), 0);
             assert_eq!(state_view.status.len(), 0);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_retry_renews_eviction_deadline() {
+        use alloy_consensus::SignableTransaction;
+        use alloy_primitives::{Signature, U256};
+        use monad_eth_block_policy::validation::StaticValidationError;
+        use monad_transaction::TxMonad;
+
+        let (state, state_view, mut eviction_queue, _) = setup();
+        let tx: TxEnvelope = TxMonad::default()
+            .into_signed(Signature::new(U256::ONE, U256::ONE, false))
+            .into();
+        let hash = *tx.tx_hash();
+        let evict_duration = Duration::from_secs(TX_EVICT_DURATION_SECONDS);
+
+        // The pool rejects the first attempt because the fork is not active yet.
+        state.handle_events(
+            &mut eviction_queue,
+            vec![EthTxPoolEvent {
+                tx_hash: hash,
+                action: EthTxPoolEventType::Drop {
+                    reason: EthTxPoolDropReason::NotWellFormed(
+                        StaticValidationError::UnsupportedTransactionType,
+                    ),
+                },
+            }],
+        );
+
+        // The retry arrives just before the first attempt's entry expires.
+        tokio::time::advance(evict_duration - Duration::from_millis(1)).await;
+        let (tx_status_recv_send, mut tx_status_recv_recv) = tokio::sync::oneshot::channel();
+        assert!(state.add_tx(&mut eviction_queue, &tx, tx_status_recv_send));
+        let tx_status_recv = tx_status_recv_recv.try_recv().unwrap();
+
+        // The first attempt's entry expires without evicting the retry.
+        tokio::time::advance(Duration::from_millis(1)).await;
+        state.cleanup(&mut eviction_queue, Instant::now());
+        assert_eq!(eviction_queue.len(), 1);
+        assert_eq!(
+            state_view.get_status_by_hash(&hash),
+            Some(TxStatus::Unknown)
+        );
+        assert!(tx_status_recv.has_changed().is_ok());
+
+        // The retry stays tracked for a full eviction period from its own arrival.
+        tokio::time::advance(evict_duration - Duration::from_millis(2)).await;
+        state.cleanup(&mut eviction_queue, Instant::now());
+        assert_eq!(
+            state_view.get_status_by_hash(&hash),
+            Some(TxStatus::Unknown)
+        );
+
+        tokio::time::advance(Duration::from_millis(1)).await;
+        state.cleanup(&mut eviction_queue, Instant::now());
+        assert_eq!(eviction_queue.len(), 0);
+        assert!(eviction_queue.superseded.is_empty());
+        assert_eq!(state_view.get_status_by_hash(&hash), None);
+        assert!(tx_status_recv.has_changed().is_err());
     }
 }

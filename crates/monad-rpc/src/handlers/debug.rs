@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use alloy_consensus::{Block, BlockBody, TxEnvelope};
+use alloy_consensus::{Block, BlockBody};
 use alloy_eips::eip2718::Encodable2718;
 use alloy_primitives::{
     aliases::{U256, U64, U8},
@@ -21,6 +21,7 @@ use alloy_primitives::{
 };
 use alloy_rlp::{Decodable, Encodable, RlpDecodable};
 use monad_rpc_docs::rpc;
+use monad_transaction::TxEnvelope;
 use monad_triedb_utils::triedb_env::{BlockKey, Triedb};
 use serde::{Deserialize, Serialize};
 use tracing::{error, trace};
@@ -60,7 +61,7 @@ pub async fn monad_debug_getRawBlock<T: Triedb>(
         return Err(JsonRpcError::internal_error("block data not found".into()));
     };
 
-    let alloy_rpc_types::Block {
+    let monad_transaction::rpc::Block {
         header,
         transactions,
         uncles: _,
@@ -821,11 +822,12 @@ fn build_call_tree(frames: Vec<CallFrame>) -> Option<MonadCallFrame> {
 mod tests {
     use std::sync::Arc;
 
-    use alloy_consensus::{BlockBody, Header, ReceiptEnvelope, ReceiptWithBloom};
+    use alloy_consensus::{BlockBody, Header, ReceiptWithBloom};
     use alloy_primitives::Bloom;
     use alloy_rlp::{BufMut, Encodable};
     use monad_archive::test_utils::mock_tx;
     use monad_eth_types::{EthTxHash, ReceiptWithLogIndex, TransactionLocation};
+    use monad_transaction::ReceiptEnvelope;
     use monad_triedb_utils::mock_triedb;
     use monad_types::SeqNum;
 
@@ -1382,6 +1384,84 @@ mod tests {
         );
         assert_eq!(resp.output.0, ethhex::decode_bytes("0x0102").unwrap());
         assert_eq!(resp.depth, 2);
+    }
+
+    #[tokio::test]
+    async fn raw_methods_return_the_canonical_native_block_transaction_and_receipt() {
+        use alloy_consensus::SignableTransaction;
+        use alloy_primitives::{Signature, U256};
+        use monad_transaction::{TxMonad, TxType};
+
+        let native = TxMonad {
+            chain_id: 1,
+            gas_limit: 21_000,
+            ..Default::default()
+        };
+        let sig = Signature::new(U256::ONE, U256::ONE, false);
+        let submission = native.encode_submission(&sig);
+        let tx: TxEnvelope = native.into_signed(sig).into();
+        let hash = *tx.hash();
+        let canonical = tx.encoded_2718();
+        let outer = alloy_rlp::Header::decode_raw(&mut &canonical[1..]).unwrap();
+        assert!(matches!(outer, alloy_rlp::PayloadView::List(fields) if fields.len() == 2));
+        assert_ne!(canonical, submission);
+
+        let plain = alloy_consensus::Receipt {
+            status: true.into(),
+            cumulative_gas_used: 21_000,
+            logs: vec![],
+        }
+        .with_bloom();
+        let expected_receipt = [vec![0x40], alloy_rlp::encode(&plain)].concat();
+        let block = Block {
+            header: Header {
+                number: 1,
+                ..Default::default()
+            },
+            body: BlockBody {
+                transactions: vec![tx],
+                ommers: vec![],
+                withdrawals: None,
+            },
+        };
+        let mut db = mock_triedb::MockTriedb::default();
+        db.set_latest_block(1);
+        db.set_finalized_block(SeqNum(1), block.clone());
+        db.set_transaction_location_by_hash(
+            hash.0,
+            TransactionLocation {
+                block_num: 1,
+                tx_index: 0,
+            },
+        );
+        db.set_receipts(
+            SeqNum(1),
+            vec![ReceiptWithLogIndex {
+                receipt: ReceiptEnvelope::try_from_typed(TxType::Monad, plain).unwrap(),
+                starting_log_index: 0,
+            }],
+        );
+        let provider = DataProvider::new(None, Arc::new(db), None);
+        let params = || DebugBlockParams {
+            block: BlockTags::Number(Quantity(1)),
+        };
+        let raw_tx = monad_debug_getRawTransaction(
+            &provider,
+            MonadDebugGetRawTransactionParams {
+                tx_hash: FixedData(hash.0),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(raw_tx, ethhex::encode_bytes(&canonical));
+        let raw_block = monad_debug_getRawBlock(&provider, 64_000, params())
+            .await
+            .unwrap();
+        assert_eq!(raw_block, ethhex::encode_bytes(&alloy_rlp::encode(&block)));
+        let receipts = monad_debug_getRawReceipts(&provider, 64_000, params())
+            .await
+            .unwrap();
+        assert_eq!(receipts.receipts, [ethhex::encode_bytes(&expected_receipt)]);
     }
 
     #[tokio::test]

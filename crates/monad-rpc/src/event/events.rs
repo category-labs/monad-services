@@ -17,7 +17,10 @@ use std::sync::Arc;
 
 use monad_exec_events::BlockCommitState;
 
-use crate::types::{eth_json::MonadNotification, serialize::SharedJsonSerialized};
+use crate::types::{
+    eth_json::{MonadNotification, MonadTransaction},
+    serialize::{JsonSerialized, SharedJsonSerialized},
+};
 
 pub type HeaderNotification = SharedJsonSerialized<MonadNotification<Header>>;
 pub type Header = SharedJsonSerialized<alloy_rpc_types::eth::Header>;
@@ -25,8 +28,12 @@ pub type Header = SharedJsonSerialized<alloy_rpc_types::eth::Header>;
 pub type BlockTransactions = Arc<Box<[BlockTransaction]>>;
 pub type BlockTransaction = (Transaction, TransactionReceipt, Box<[LogNotification]>);
 
-pub type Transaction = SharedJsonSerialized<alloy_rpc_types::Transaction>;
-pub type TransactionReceipt = SharedJsonSerialized<alloy_rpc_types::TransactionReceipt>;
+pub type Transaction = SharedJsonSerialized<monad_transaction::rpc::Transaction>;
+pub(crate) fn serialize_transaction(tx: monad_transaction::rpc::Transaction) -> Transaction {
+    JsonSerialized::new_shared_with_map(MonadTransaction(tx), |projected| projected.0)
+}
+
+pub type TransactionReceipt = SharedJsonSerialized<monad_transaction::rpc::TransactionReceipt>;
 
 pub type LogNotification = SharedJsonSerialized<MonadNotification<Log>>;
 pub type Log = SharedJsonSerialized<alloy_rpc_types::eth::Log>;

@@ -169,7 +169,7 @@ fn broadcast_block_updates(
                 .collect_vec();
 
             (
-                JsonSerialized::new_shared(tx),
+                super::events::serialize_transaction(tx),
                 JsonSerialized::new_shared(tx_receipt),
                 logs.into_boxed_slice(),
             )
@@ -191,10 +191,14 @@ mod test {
     use std::time::Duration;
 
     use monad_event_ring::SnapshotEventRing;
-    use monad_exec_events::ExecEventDecoder;
+    use monad_exec_events::{test_utils::mainnet_30b_15m, ExecEventDecoder};
+    use serde::{de::DeserializeOwned, Serialize};
 
     use super::*;
-    use crate::event::EventServer;
+    use crate::{
+        event::{EventServer, EventServerEvent},
+        types::eth_json::MonadNotification,
+    };
 
     impl EventServer<SnapshotEventRing<ExecEventDecoder>> {
         pub(crate) fn start_for_testing(
@@ -267,136 +271,104 @@ mod test {
         }
     }
 
-    // TODO(andr-dev): Re-enable tests after fixing test fixtures
-    // #[tokio::test]
-    // async fn testing_server() {
-    //     let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
-    //         "TEST",
-    //         include_bytes!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/snapshot.zst"
-    //         ),
-    //         None,
-    //     )
-    //     .unwrap();
-    //
-    //     let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
-    //
-    //     let mut subscription = event_server_client.subscribe().unwrap();
-    //
-    //     let event = tokio::time::timeout(Duration::from_millis(10), subscription.recv())
-    //         .await
-    //         .unwrap()
-    //         .unwrap();
-    //
-    //     match event {
-    //         EventServerEvent::Gap => {
-    //             panic!("EventServer using snapshot should never produce a gap!")
-    //         }
-    //         EventServerEvent::Block { .. } => {}
-    //     }
-    // }
-    //
-    // #[tokio::test]
-    // async fn json() {
-    //     let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
-    //         "TEST",
-    //         include_bytes!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/snapshot.zst"
-    //         ),
-    //         None,
-    //     )
-    //     .unwrap();
-    //
-    //     let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
-    //
-    //     let mut subscription = event_server_client.subscribe().unwrap();
-    //
-    //     let event = tokio::time::timeout(Duration::from_millis(10), subscription.recv())
-    //         .await
-    //         .unwrap()
-    //         .unwrap();
-    //
-    //     let (commit_state, monad_header, transactions) = match event {
-    //         EventServerEvent::Gap => {
-    //             panic!("EventServer using snapshot should never produce a gap!")
-    //         }
-    //         EventServerEvent::Block {
-    //             commit_state,
-    //             header,
-    //             transactions,
-    //         } => (commit_state, header, transactions),
-    //     };
-    //
-    //     assert_eq!(commit_state, BlockCommitState::Proposed);
-    //
-    //     assert_json::<_, MonadNotification<alloy_rpc_types::Header>>(
-    //         &[&monad_header],
-    //         include_str!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/0.monad-header.json"
-    //         ),
-    //     );
-    //
-    //     assert_json::<_, alloy_rpc_types::Header>(
-    //         &[&monad_header.data],
-    //         include_str!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/0.header.json"
-    //         ),
-    //     );
-    //
-    //     let (tx_first, tx_first_receipt, tx_first_monad_logs) = transactions.first().unwrap();
-    //
-    //     assert_json::<_, alloy_rpc_types::Transaction>(
-    //         &[&tx_first],
-    //         include_str!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/0.tx.0.json"
-    //         ),
-    //     );
-    //
-    //     assert_json::<_, alloy_rpc_types::TransactionReceipt>(
-    //         &[&tx_first_receipt],
-    //         include_str!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/0.tx-receipt.0.json"
-    //         ),
-    //     );
-    //
-    //     assert!(tx_first_monad_logs.is_empty());
-    //
-    //     let monad_log = transactions
-    //         .iter()
-    //         .flat_map(|(_, _, logs)| logs.iter())
-    //         .next()
-    //         .unwrap();
-    //
-    //     assert_json::<_, MonadNotification<alloy_rpc_types::Log>>(
-    //         &[&monad_log],
-    //         include_str!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/0.monad-log.0.json"
-    //         ),
-    //     );
-    //
-    //     assert_json::<_, alloy_rpc_types::Log>(
-    //         &[&monad_log.data],
-    //         include_str!(
-    //             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/0.log.0.json"
-    //         ),
-    //     );
-    // }
-    //
-    // fn assert_json<T, E>(values: &[T], json: &'static str)
-    // where
-    //     T: Serialize,
-    //     E: DeserializeOwned,
-    // {
-    //     for value in values {
-    //         let str = serde_json::to_string(value).unwrap();
-    //
-    //         assert!(!str.contains("serde"));
-    //         assert!(!str.contains("RawValue"));
-    //         assert!(!str.contains("$serde_json::private::RawValue"));
-    //
-    //         assert_eq!(str, json);
-    //
-    //         let _: E = serde_json::from_str(&str).unwrap();
-    //     }
-    // }
+    #[tokio::test]
+    async fn testing_server() {
+        let snapshot_event_ring =
+            SnapshotEventRing::new_from_zstd_bytes("TEST", &mainnet_30b_15m::snapshot(), None)
+                .unwrap();
+
+        let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
+
+        let mut subscription = event_server_client.subscribe().unwrap();
+
+        let event = tokio::time::timeout(Duration::from_millis(10), subscription.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        match event {
+            EventServerEvent::Gap => {
+                panic!("EventServer using snapshot should never produce a gap!")
+            }
+            EventServerEvent::Block { .. } => {}
+        }
+    }
+
+    #[tokio::test]
+    async fn json() {
+        let snapshot_event_ring =
+            SnapshotEventRing::new_from_zstd_bytes("TEST", &mainnet_30b_15m::snapshot(), None)
+                .unwrap();
+
+        let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
+
+        let mut subscription = event_server_client.subscribe().unwrap();
+
+        let event = tokio::time::timeout(Duration::from_millis(10), subscription.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let (commit_state, monad_header, transactions) = match event {
+            EventServerEvent::Gap => {
+                panic!("EventServer using snapshot should never produce a gap!")
+            }
+            EventServerEvent::Block {
+                commit_state,
+                header,
+                transactions,
+            } => (commit_state, header, transactions),
+        };
+
+        assert_eq!(commit_state, BlockCommitState::Proposed);
+
+        assert_json::<_, MonadNotification<alloy_rpc_types::Header>>(
+            &[&monad_header],
+            mainnet_30b_15m::MONAD_HEADER,
+        );
+
+        assert_json::<_, alloy_rpc_types::Header>(&[&monad_header.data], mainnet_30b_15m::HEADER);
+
+        let (tx_first, tx_first_receipt, tx_first_monad_logs) = transactions.first().unwrap();
+
+        assert_json::<_, monad_transaction::rpc::Transaction>(&[&tx_first], mainnet_30b_15m::TX);
+
+        assert_json::<_, monad_transaction::rpc::TransactionReceipt>(
+            &[&tx_first_receipt],
+            mainnet_30b_15m::RECEIPT,
+        );
+
+        assert!(tx_first_monad_logs.is_empty());
+
+        let monad_log = transactions
+            .iter()
+            .flat_map(|(_, _, logs)| logs.iter())
+            .next()
+            .unwrap();
+
+        assert_json::<_, MonadNotification<alloy_rpc_types::Log>>(
+            &[&monad_log],
+            mainnet_30b_15m::MONAD_LOG,
+        );
+
+        assert_json::<_, alloy_rpc_types::Log>(&[&monad_log.data], mainnet_30b_15m::LOG);
+    }
+
+    fn assert_json<T, E>(values: &[T], json: &'static str)
+    where
+        T: Serialize,
+        E: DeserializeOwned,
+    {
+        for value in values {
+            let str = serde_json::to_string(value).unwrap();
+
+            assert!(!str.contains("serde"));
+            assert!(!str.contains("RawValue"));
+            assert!(!str.contains("$serde_json::private::RawValue"));
+
+            assert_eq!(str, json);
+
+            let _: E = serde_json::from_str(&str).unwrap();
+        }
+    }
 }

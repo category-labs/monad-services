@@ -15,14 +15,14 @@
 
 use std::str::FromStr;
 
-use alloy_consensus::TxEnvelope;
 use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::{Address, FixedBytes, LogData, U256};
-use alloy_rpc_types::{
-    pubsub::Params, serde_helpers::JsonStorageKey, AccessList, Block, FeeHistory, Header, Log,
-    Transaction, TransactionReceipt,
-};
+use alloy_rpc_types::{pubsub::Params, serde_helpers::JsonStorageKey, AccessList, Header, Log};
 use monad_exec_events::BlockCommitState;
+use monad_transaction::{
+    rpc::{Block, FeeHistory, Transaction, TransactionReceipt},
+    TxEnvelope,
+};
 use monad_types::BlockId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -84,15 +84,47 @@ fn schema_for_log(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::S
         .into()
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, JsonSchema)]
 pub struct MonadTransaction(
     #[schemars(schema_with = "schema_for_transaction")] pub Transaction<TxEnvelope>,
 );
 
-fn schema_for_transaction(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+impl Serialize for MonadTransaction {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let tx = &self.0;
+        let Some(signed) = tx.inner.as_monad() else {
+            return tx.serialize(serializer);
+        };
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Executed<'a> {
+            #[serde(flatten)]
+            tx: &'a Transaction,
+            // A present signed access list is already emitted by the envelope.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            access_list: Option<[(); 0]>,
+            authorization_list: [(); 0],
+        }
+        let native = signed.tx();
+        Executed {
+            tx,
+            access_list: native.access_list.is_none().then_some([]),
+            authorization_list: [],
+        }
+        .serialize(serializer)
+    }
+}
+
+fn schema_for_transaction(gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
     let rpc_tx = r#"{"blockHash":"0x883f974b17ca7b28cb970798d1c80f4d4bb427473dc6d39b2a7fe24edc02902d","blockNumber":"0xe26e6d","hash":"0x0e07d8b53ed3d91314c80e53cf25bcde02084939395845cbb625b029d568135c","accessList":[],"transactionIndex":"0xad","type":"0x2","nonce":"0x16d","input":"0x5ae401dc00000000000000000000000000000000000000000000000000000000628ced5b000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000000000000000000e442712a6700000000000000000000000000000000000000000000b3ff1489674e11c40000000000000000000000000000000000000000000000000000004a6ed55bbcc18000000000000000000000000000000000000000000000000000000000000000800000000000000000000000003cf412d970474804623bb4e3a42de13f9bca54360000000000000000000000000000000000000000000000000000000000000002000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc20000000000000000000000003a75941763f31c930b19c041b709742b0b31ebb600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000412210e8a00000000000000000000000000000000000000000000000000000000","r":"0x7f2153019a74025d83a73effdd91503ceecefac7e35dd933adc1901c875539aa","s":"0x334ab2f714796d13c825fddf12aad01438db3a8152b2fe3ef7827707c25ecab3","chainId":"0x1","v":"0x0","gas":"0x46a02","maxPriorityFeePerGas":"0x59682f00","from":"0x3cf412d970474804623bb4e3a42de13f9bca5436","to":"0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45","maxFeePerGas":"0x7fc1a20a8","value":"0x4a6ed55bbcc180","gasPrice":"0x50101df3a"}"#;
     let tx = serde_json::from_str::<Transaction<TxEnvelope>>(rpc_tx).unwrap();
-    schemars::schema_for_value!(tx).schema.into()
+    let mut schema = schemars::schema_for_value!(tx).schema;
+    let properties = &mut schema.object().properties;
+    properties.insert(
+        "authorizationList".into(),
+        gen.subschema_for::<Vec<serde_json::Value>>(),
+    );
+    schema.into()
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -110,7 +142,7 @@ fn schema_for_transaction_receipt(
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MonadBlock(
-    #[schemars(schema_with = "schema_for_block")] pub Block<Transaction<TxEnvelope>, Header>,
+    #[schemars(schema_with = "schema_for_block")] pub Block<MonadTransaction, Header>,
 );
 
 fn schema_for_block(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
@@ -739,5 +771,66 @@ mod tests {
         let mut expected_bytes = [0u8; 32];
         expected_bytes[30] = 0x04;
         assert_eq!(fixed_data.0, expected_bytes);
+    }
+}
+
+#[cfg(test)]
+mod native_transaction_projection {
+    use alloy_consensus::{transaction::Recovered, SignableTransaction};
+    use alloy_primitives::{Signature, TxKind, B256};
+    use monad_transaction::TxMonad;
+
+    use super::*;
+
+    #[test]
+    fn public_fields_preserve_canonical_hash_and_ethereum_shape() {
+        let sender = Address::with_last_byte(1);
+        for to in [TxKind::Create, TxKind::Call(sender)] {
+            for access_list in [
+                None,
+                Some(AccessList::default()),
+                Some(AccessList(vec![alloy_rpc_types::AccessListItem {
+                    address: sender,
+                    storage_keys: vec![B256::repeat_byte(3)],
+                }])),
+            ] {
+                let native = TxMonad {
+                    to,
+                    value: U256::from(3),
+                    input: vec![1, 2].into(),
+                    access_list: access_list.clone(),
+                    ..Default::default()
+                };
+                let envelope: TxEnvelope = native
+                    .into_signed(Signature::new(U256::ONE, U256::ONE, false))
+                    .into();
+                let tx = Transaction {
+                    inner: Recovered::new_unchecked(envelope, sender),
+                    block_hash: Some(Default::default()),
+                    block_number: Some(1),
+                    transaction_index: Some(0),
+                    block_timestamp: Some(1),
+                    effective_gas_price: Some(7),
+                };
+                let raw = serde_json::to_string(&MonadTransaction(tx.clone())).unwrap();
+                assert_eq!(raw.matches("\"accessList\":").count(), 1);
+                let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                assert!(json.get("calls").is_none());
+                assert!(json.get("feePayer").is_none());
+                assert_eq!(json["to"], serde_json::json!(to));
+                assert_eq!(json["from"], serde_json::json!(sender));
+                assert_eq!(
+                    json["accessList"],
+                    serde_json::json!(access_list.unwrap_or_default())
+                );
+                assert_eq!(json["authorizationList"], serde_json::json!([]));
+                assert_eq!(serde_json::from_value::<Transaction>(json).unwrap(), tx);
+            }
+        }
+        let eth = Transaction::default();
+        assert_eq!(
+            serde_json::to_value(MonadTransaction(eth.clone())).unwrap(),
+            serde_json::to_value(eth).unwrap()
+        );
     }
 }

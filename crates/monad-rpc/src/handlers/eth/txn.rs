@@ -15,12 +15,12 @@
 
 use std::{pin::pin, time::Duration};
 
-use alloy_consensus::{Transaction as _, TxEnvelope};
-use alloy_eips::Decodable2718;
+use alloy_consensus::Transaction;
 use alloy_primitives::{Address, FixedBytes};
 use alloy_rpc_types::Filter;
 use monad_exec_events::BlockCommitState;
 use monad_rpc_docs::rpc;
+use monad_transaction::TxEnvelope;
 use monad_triedb_utils::triedb_env::Triedb;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -152,9 +152,17 @@ fn validate_and_decode_tx(
     allow_unprotected_txs: bool,
     decode_error_fn: impl FnOnce() -> JsonRpcError,
 ) -> Result<TxEnvelope, JsonRpcError> {
-    let tx = TxEnvelope::decode_2718_exact(hex_tx).map_err(|err| {
+    let tx = TxEnvelope::decode_submission_with_error(hex_tx).map_err(|err| {
         debug!(?err, "eth txn decode failed");
-        decode_error_fn()
+        match err {
+            monad_transaction::SubmissionDecodeError::UnsupportedFeature(key) => {
+                JsonRpcError::with_message(
+                    ErrorCode::UnsupportedTransactionFeature,
+                    format!("Unsupported transaction feature 0x{key:02x}"),
+                )
+            }
+            monad_transaction::SubmissionDecodeError::Malformed(_) => decode_error_fn(),
+        }
     })?;
 
     // drop pre EIP-155 transactions if disallowed by the rpc (for user protection purposes)
@@ -423,17 +431,29 @@ pub async fn monad_eth_getTransactionByBlockNumberAndIndex<T: Triedb>(
 
 #[cfg(test)]
 mod tests {
-    use alloy_consensus::{SignableTransaction, TxEip1559, TxEnvelope};
-    use alloy_eips::eip2718::Encodable2718;
-    use alloy_primitives::{Address, FixedBytes, TxKind};
+    use alloy_consensus::{
+        SignableTransaction, Transaction as _, TxEip1559, TxEip2930, TxEip4844, TxEip7702, TxLegacy,
+    };
+    use alloy_eips::{Decodable2718, Encodable2718};
+    use alloy_primitives::{Address, FixedBytes, Signature, TxKind, U256};
     use alloy_rlp::Encodable;
     use alloy_signer::SignerSync;
     use alloy_signer_local::PrivateKeySigner;
-    use monad_eth_types::EthAccount;
-    use monad_triedb_utils::mock_triedb::MockTriedb;
+    use monad_event_ring::SnapshotEventRing;
+    use monad_transaction::TxEnvelope;
 
-    use super::{monad_eth_sendRawTransaction, MonadEthSendRawTransactionParams};
-    use crate::{txpool::EthTxPoolBridgeClient, types::eth_json::UnformattedData};
+    use super::{
+        monad_eth_sendRawTransaction, monad_eth_sendRawTransactionSync, validate_and_decode_tx,
+        MonadEthSendRawTransactionParams, MonadEthSendRawTransactionSyncParams,
+    };
+    use crate::{
+        event::EventServer,
+        txpool::EthTxPoolBridgeClient,
+        types::{
+            eth_json::UnformattedData,
+            jsonrpc::{ErrorCode, JsonRpcError},
+        },
+    };
 
     fn serialize_tx(tx: impl Encodable + Encodable2718) -> UnformattedData {
         let mut rlp_encoded_tx = Vec::new();
@@ -468,19 +488,205 @@ mod tests {
         transaction.into_signed(signature).into()
     }
 
-    #[tokio::test]
-    async fn eth_send_raw_transaction() {
-        let mut triedb = MockTriedb::default();
-        let sender = FixedBytes::<32>::from([1u8; 32]);
-        let signer = PrivateKeySigner::from_bytes(&sender).unwrap();
+    fn rlp_list(payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        alloy_rlp::Header {
+            list: true,
+            payload_length: payload.len(),
+        }
+        .encode(&mut out);
+        out.extend_from_slice(payload);
+        out
+    }
 
-        triedb.set_account(
-            signer.address().0.into(),
-            EthAccount {
-                nonce: 10,
-                ..Default::default()
-            },
-        );
+    #[test]
+    fn native_submission_returns_canonical_identity_and_rejects_other_framing() {
+        use alloy_primitives::keccak256;
+        let signer = PrivateKeySigner::from_bytes(&FixedBytes::from([1u8; 32])).unwrap();
+        let transaction = monad_transaction::TxMonad {
+            chain_id: 20143,
+            gas_limit: 21000,
+            max_fee_per_gas: 50_000_000_000,
+            max_priority_fee_per_gas: 2_000_000_000,
+            to: TxKind::Call(signer.address()),
+            ..Default::default()
+        };
+        let signature = signer
+            .sign_hash_sync(&transaction.signature_hash())
+            .unwrap();
+        let submitted = transaction.encode_submission(&signature);
+        let signed: TxEnvelope = transaction.into_signed(signature).into();
+        let decode = |raw: &[u8], chain| {
+            super::validate_and_decode_tx(
+                raw,
+                chain,
+                false,
+                crate::types::jsonrpc::JsonRpcError::invalid_params,
+            )
+        };
+        let mut outer = &submitted[1..];
+        let mut body = alloy_rlp::Header::decode_bytes(&mut outer, true).unwrap();
+        let chain = <u64 as alloy_rlp::Decodable>::decode(&mut body).unwrap();
+        let mut features = alloy_rlp::Header::decode_bytes(&mut body, true)
+            .unwrap()
+            .to_vec();
+        features.extend_from_slice(&[0xc2, 0x21, 0xc0]);
+        let mut fields = alloy_rlp::encode(chain);
+        fields.extend_from_slice(&rlp_list(&features));
+        fields.push(0xc0);
+        let mut unsupported = vec![0x40];
+        unsupported.extend_from_slice(&rlp_list(&fields));
+        assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32010);
+        unsupported.push(0);
+        assert_eq!(decode(&unsupported, chain).unwrap_err().code, -32602);
+        let decoded = decode(&submitted, 20143).unwrap();
+        assert_eq!(decoded, signed);
+        assert_eq!(*decoded.hash(), keccak256(signed.encoded_2718()));
+        assert_ne!(*decoded.hash(), keccak256(&submitted));
+        assert_eq!(decoded.recover_signer().unwrap(), signer.address());
+        assert!(decode(&signed.encoded_2718(), 20143).is_err());
+        assert!(decode(&submitted, 143).is_err());
+        assert!(decode(&[submitted, vec![0xc0]].concat(), 20143).is_err());
+    }
+
+    #[test]
+    fn native_submission_classifies_features_for_both_raw_send_methods() {
+        fn submission(call_keys: &[u8], extra: Option<u8>, with_aux: bool) -> Vec<u8> {
+            let call: Vec<_> = call_keys
+                .iter()
+                .flat_map(|&key| rlp_list(&[key, 0x80]))
+                .collect();
+            let mut features = vec![
+                (1, alloy_rlp::encode(0u64)),
+                (2, alloy_rlp::encode(21_000u64)),
+                (3, rlp_list(&call)),
+                (6, rlp_list(&[0x80, 1, 1])), // parity, r, s
+                (7, rlp_list(&[0x80, 1])),    // priority and max fee
+            ];
+            if let Some(key) = extra {
+                features.push((key, rlp_list(&[])));
+                features.sort_by_key(|(key, _)| *key);
+            }
+            let features: Vec<_> = features
+                .into_iter()
+                .flat_map(|(key, value)| rlp_list(&[vec![key], value].concat()))
+                .collect();
+            let witness = if with_aux {
+                rlp_list(&[1, 0x12])
+            } else {
+                Vec::new()
+            };
+            let body = [vec![1], rlp_list(&features), rlp_list(&witness)].concat();
+            [vec![monad_transaction::MONAD_TX_TYPE], rlp_list(&body)].concat()
+        }
+
+        let call = &[0x08, 0x09, 0x0a][..];
+        let partial = &[0x08][..];
+        assert!(super::validate_and_decode_tx(
+            &submission(call, None, false),
+            1,
+            true,
+            JsonRpcError::txn_decode_error
+        )
+        .is_ok());
+        let sync_error = || JsonRpcError::new(ErrorCode::TransactionUnready);
+        for (fields, extra, with_aux, async_code, sync_code) in [
+            (call, Some(0x05), false, -32010, -32010),
+            (call, Some(0x0d), false, -32010, -32010),
+            (partial, Some(0x0b), false, -32010, -32010),
+            (partial, Some(0x21), true, -32010, -32010),
+            (partial, None, false, -32602, 5),
+            (call, None, true, -32602, 5),
+            (&[0x01, 0x02, 0x03][..], None, false, -32602, 5),
+        ] {
+            let raw = submission(fields, extra, with_aux);
+            let async_err =
+                super::validate_and_decode_tx(&raw, 1, true, JsonRpcError::txn_decode_error)
+                    .unwrap_err();
+            let sync_err = super::validate_and_decode_tx(&raw, 1, true, sync_error).unwrap_err();
+            assert_eq!(
+                (async_err.code, sync_err.code),
+                (async_code, sync_code),
+                "call {fields:?}, feature {extra:?}, auxiliary {with_aux}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn raw_send_methods_distinguish_flex_auth_from_malformed_submissions() {
+        let txpool = EthTxPoolBridgeClient::for_testing();
+        let ring = SnapshotEventRing::new_from_zstd_bytes(
+            "TEST",
+            &monad_exec_events::test_utils::mainnet_30b_15m::snapshot(),
+            None,
+        )
+        .unwrap();
+        let events = EventServer::start_for_testing(ring);
+        // No ECDSA feature: FLEX_AUTH (0x0b) and SENDER (0x0c) follow the gas bid.
+        let features = alloy_primitives::hex::decode(
+            "c20180c402825208cb03c9c20880c20980c20a80c407c28001c20bc0d60c941111111111111111111111111111111111111111"
+        ).unwrap();
+        for (aux, async_code, sync_code) in [
+            (&[0xc0][..], -32010, -32010),
+            (&[0xc3, 0xc2, 0x01, 0x12], -32010, -32010),
+            (&[0xc1, 0x01], -32602, 5),
+        ] {
+            let mut fields = vec![1]; // chain ID
+            alloy_rlp::Header {
+                list: true,
+                payload_length: features.len(),
+            }
+            .encode(&mut fields);
+            fields.extend_from_slice(&features);
+            fields.extend_from_slice(aux);
+            let mut raw = vec![0x40];
+            alloy_rlp::Header {
+                list: true,
+                payload_length: fields.len(),
+            }
+            .encode(&mut raw);
+            raw.extend_from_slice(&fields);
+            let submitted = monad_eth_sendRawTransaction(
+                &txpool,
+                MonadEthSendRawTransactionParams {
+                    hex_tx: UnformattedData(raw.clone()),
+                },
+                1,
+                true,
+            )
+            .await
+            .unwrap_err();
+            let sync = monad_eth_sendRawTransactionSync(
+                &txpool,
+                &events,
+                MonadEthSendRawTransactionSyncParams {
+                    hex_tx: UnformattedData(raw),
+                    timeout_ms: Some(2000),
+                },
+                1,
+                true,
+                2000,
+                30000,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(submitted.code, async_code);
+            assert_eq!(sync.code, sync_code);
+        }
+    }
+
+    #[tokio::test]
+    async fn raw_send_methods_reject_the_same_ethereum_submissions() {
+        let sender = FixedBytes::<32>::from([1u8; 32]);
+        let txpool = EthTxPoolBridgeClient::for_testing();
+        let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
+            "TEST",
+            &monad_exec_events::test_utils::mainnet_30b_15m::snapshot(),
+            None,
+        )
+        .unwrap();
+
+        let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
 
         let expected_failures = [
             MonadEthSendRawTransactionParams {
@@ -501,83 +707,193 @@ mod tests {
         ];
 
         for (idx, case) in expected_failures.into_iter().enumerate() {
-            assert!(
-                monad_eth_sendRawTransaction(&EthTxPoolBridgeClient::for_testing(), case, 1, true)
-                    .await
-                    .is_err(),
-                "Expected error for case: {:?}",
-                idx + 1
-            );
+            let sync_params = MonadEthSendRawTransactionSyncParams {
+                hex_tx: UnformattedData(case.hex_tx.0.clone()),
+                timeout_ms: Some(2000),
+            };
+            let send_error = monad_eth_sendRawTransaction(&txpool, case, 1, true)
+                .await
+                .unwrap_err();
+            let sync_error = monad_eth_sendRawTransactionSync(
+                &txpool,
+                &event_server_client,
+                sync_params,
+                1,
+                true,
+                2000,
+                30000,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(sync_error, send_error, "case {}", idx + 1);
         }
     }
 
-    // TODO(andr-dev): Re-enable tests after fixing test fixtures
-    // #[tokio::test]
-    // async fn eth_send_raw_transaction_sync() {
-    //     let mut triedb = MockTriedb::default();
-    //     let sender = FixedBytes::<32>::from([1u8; 32]);
-    //     let signer = PrivateKeySigner::from_bytes(&sender).unwrap();
-    //
-    //     triedb.set_account(
-    //         signer.address().0.into(),
-    //         EthAccount {
-    //             nonce: 10,
-    //             ..Default::default()
-    //         },
-    //     );
-    //
-    //     let snapshot_event_ring = SnapshotEventRing::new_from_zstd_bytes(
-    //         "TEST",
-    //         include_bytes!(
-    //             "../../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/snapshot.zst"
-    //         ),
-    //         None,
-    //     )
-    //     .unwrap();
-    //
-    //     let event_server_client = EventServer::start_for_testing(snapshot_event_ring);
-    //
-    //     // Test the same validation failures as eth_sendRawTransaction
-    //     // to ensure both methods have consistent validation
-    //     let expected_failures = [
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 11, 1337)), // invalid chain id
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 1_000, 11, 1)), // intrinsic gas too low
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 400_000_000_000, 11, 1)), // gas too high
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 1000, 21_000, 1, 1)), // nonce too low
-    //             timeout_ms: Some(2000),
-    //         },
-    //         MonadEthSendRawTransactionSyncParams {
-    //             hex_tx: serialize_tx(make_tx(sender, 1000, 12000, 21_000, 11, 1)), // max priority fee too high
-    //             timeout_ms: Some(2000),
-    //         },
-    //     ];
-    //
-    //     for (idx, case) in expected_failures.into_iter().enumerate() {
-    //         assert!(
-    //             monad_eth_sendRawTransactionSync(
-    //                 &EthTxPoolBridgeClient::for_testing(),
-    //                 &event_server_client,
-    //                 case,
-    //                 1,
-    //                 true,
-    //                 2000,
-    //                 30000,
-    //             )
-    //             .await
-    //             .is_err(),
-    //             "Expected error for case: {:?}",
-    //             idx + 1
-    //         );
-    //     }
-    // }
+    // Frozen ingress policy from monad-bft e844f6086acac664f4bd2a8ffcc99f3b5ce4b9af.
+    fn master_decode(
+        raw: &[u8],
+        chain: u64,
+        allow_unprotected: bool,
+        decode_error: fn() -> JsonRpcError,
+    ) -> Result<alloy_consensus::TxEnvelope, JsonRpcError> {
+        let tx = alloy_consensus::TxEnvelope::decode_2718_exact(raw).map_err(|_| decode_error())?;
+        if !allow_unprotected && tx.chain_id().is_none() {
+            return Err(JsonRpcError::with_message(
+                ErrorCode::ServerError,
+                "Unprotected transactions (pre-EIP155) are not allowed over RPC".to_string(),
+            ));
+        }
+        if let Some(tx_chain) = tx.chain_id() {
+            if tx_chain != chain {
+                return Err(JsonRpcError::invalid_chain_id(chain, tx_chain));
+            }
+        }
+        Ok(tx)
+    }
+
+    #[test]
+    fn ethereum_raw_submission_policy_and_errors_match_master() {
+        let signature = Signature::new(U256::ONE, U256::ONE, false);
+        let mut txs = Vec::<alloy_consensus::TxEnvelope>::new();
+        for chain_id in [None, Some(20143), Some(143), Some(u64::MAX)] {
+            txs.push(
+                TxLegacy {
+                    chain_id,
+                    gas_limit: 21_000,
+                    ..Default::default()
+                }
+                .into_signed(signature)
+                .into(),
+            );
+        }
+        txs.push(
+            TxEip1559 {
+                chain_id: 20143,
+                gas_limit: 21_000,
+                ..Default::default()
+            }
+            .into_signed(signature)
+            .into(),
+        );
+        txs.push(
+            TxEip2930 {
+                chain_id: 20143,
+                ..Default::default()
+            }
+            .into_signed(signature)
+            .into(),
+        );
+        txs.push(
+            TxEip4844 {
+                chain_id: 20143,
+                ..Default::default()
+            }
+            .into_signed(signature)
+            .into(),
+        );
+        txs.push(
+            TxEip7702 {
+                chain_id: 20143,
+                ..Default::default()
+            }
+            .into_signed(signature)
+            .into(),
+        );
+        let mut differences = Vec::new();
+        for tx in txs {
+            let raw = tx.encoded_2718();
+            for raw in [
+                raw.clone(),
+                raw[..raw.len() - 1].to_vec(),
+                [raw, vec![0]].concat(),
+                vec![],
+            ] {
+                for chain in [143, 20143, u64::MAX] {
+                    for allow_unprotected in [false, true] {
+                        // The asynchronous and synchronous methods deliberately use
+                        // different decode-error codes; preserve both contracts.
+                        for decode_error in [JsonRpcError::txn_decode_error as fn() -> _, || {
+                            JsonRpcError::new(ErrorCode::TransactionUnready)
+                        }] {
+                            let expected =
+                                master_decode(&raw, chain, allow_unprotected, decode_error)
+                                    .map(|tx| *tx.tx_hash());
+                            let actual = validate_and_decode_tx(
+                                &raw,
+                                chain,
+                                allow_unprotected,
+                                decode_error,
+                            )
+                            .map(|tx| *tx.tx_hash());
+                            if actual != expected {
+                                differences.push(format!(
+                                    "chain={chain}, allow_unprotected={allow_unprotected}, raw={raw:?}: expected {expected:?}, got {actual:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            differences.is_empty(),
+            "{} ingress compatibility differences; first examples:\n{}",
+            differences.len(),
+            differences
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    #[test]
+    fn native_ingress_checks_the_signed_chain_and_defers_activation_to_the_pool() {
+        let chain_id = u64::MAX;
+        let tx = monad_transaction::TxMonad {
+            chain_id,
+            gas_limit: 21_000,
+            max_fee_per_gas: 200,
+            ..Default::default()
+        };
+        let raw = tx.encode_submission(&Signature::new(U256::ONE, U256::ONE, false));
+        for decode_error in [JsonRpcError::txn_decode_error as fn() -> _, || {
+            JsonRpcError::new(ErrorCode::TransactionUnready)
+        }] {
+            assert_eq!(
+                validate_and_decode_tx(&raw, 20143, false, decode_error).unwrap_err(),
+                JsonRpcError::with_message(
+                    ErrorCode::TransactionRejected,
+                    format!("Invalid chain ID: expected 20143, got {chain_id}")
+                )
+            );
+            assert_eq!(
+                validate_and_decode_tx(&raw, 143, false, decode_error).unwrap_err(),
+                JsonRpcError::invalid_chain_id(143, chain_id)
+            );
+            assert!(validate_and_decode_tx(&raw, chain_id, false, decode_error)
+                .unwrap()
+                .is_monad());
+        }
+    }
+
+    #[test]
+    fn native_oversized_quantities_use_the_method_decode_error() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/type40-quantity-bounds.json"
+        ))
+        .unwrap();
+        for name in ["wide-fees", "wide-chain-id"] {
+            let raw = alloy_primitives::hex::decode(vectors[name].as_str().unwrap()).unwrap();
+            for decode_error in [JsonRpcError::txn_decode_error as fn() -> _, || {
+                JsonRpcError::new(ErrorCode::TransactionUnready)
+            }] {
+                assert_eq!(
+                    validate_and_decode_tx(&raw, 20143, false, decode_error).unwrap_err(),
+                    decode_error()
+                );
+            }
+        }
+    }
 }
