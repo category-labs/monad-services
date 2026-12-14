@@ -740,6 +740,7 @@ mod tests {
             metrics: None,
             rpc_comparator: None,
             feehistory_limiter: std::sync::Arc::new(tokio::sync::Semaphore::new(100)),
+            private_domain: false,
         };
         let conn_limit = ConnectionLimit::new(100);
         let sub_limit = SubscriptionLimit(100);

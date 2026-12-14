@@ -18,7 +18,7 @@
 use std::{sync::Arc, time::Duration};
 
 use actix_web::{web, App, HttpServer};
-use clap::Parser;
+use clap::{error::ErrorKind, CommandFactory, Parser};
 use monad_archive::archive_reader::{redact_mongo_url, ArchiveReader};
 use monad_event_ring::{EventRing, EventRingPath};
 use monad_node_config::MonadNodeConfig;
@@ -30,6 +30,7 @@ use monad_rpc::{
         eth_call_handler::{EthCallHandler, EthCallHandlerConfig},
         DataProvider,
     },
+    domain,
     event::EventServer,
     handlers::{
         resources::{MonadJsonRootSpanBuilder, MonadRpcResources},
@@ -68,6 +69,21 @@ async fn main() -> std::io::Result<()> {
 
     let node_config: MonadNodeConfig = toml::from_str(&std::fs::read_to_string(&args.node_config)?)
         .expect("node toml parse error");
+
+    if let Some(domain_chain_id) = args
+        .domain_chain_id
+        .filter(|&domain_chain_id| !domain::is_domain_of(domain_chain_id, node_config.chain_id))
+    {
+        Cli::command()
+            .error(
+                ErrorKind::ValueValidation,
+                format!(
+                    "the low 16 bits of --domain-chain-id {domain_chain_id:#x} must be the L1 chain id {:#x}, below a nonzero domain number",
+                    node_config.chain_id
+                ),
+            )
+            .exit();
+    }
 
     tracing::subscriber::set_global_default(
         Registry::default()
@@ -268,6 +284,9 @@ async fn main() -> std::io::Result<()> {
                 provider_gas_limit_eth_simulate: args.eth_simulate_gas_limit,
                 provider_max_calls_eth_simulate: args.eth_simulate_max_calls,
                 provider_max_blocks_eth_simulate: args.eth_simulate_max_blocks,
+                // TODO: the calls of a private domain run under the L1's rules; the executor
+                // has no private domain support yet.
+                execution_chain_id: node_config.chain_id,
             },
             triedb_path,
         )
@@ -343,7 +362,7 @@ async fn main() -> std::io::Result<()> {
     let app_state = MonadRpcResources::new(
         txpool_bridge_client,
         eth_call_handler,
-        node_config.chain_id,
+        args.domain_chain_id.unwrap_or(node_config.chain_id),
         data_provider,
         event_server_client.clone(),
         args.batch_request_limit,
@@ -360,6 +379,7 @@ async fn main() -> std::io::Result<()> {
         with_metrics.clone(),
         rpc_comparator.clone(),
         args.feehistory_max_concurrent_requests,
+        args.domain_chain_id.is_some(),
     );
 
     // Configure the websocket server if enabled
@@ -380,6 +400,14 @@ async fn main() -> std::io::Result<()> {
         .shutdown_timeout(1)
         .workers(args.ws_worker_threads)
     });
+
+    if let Some(domain_chain_id) = args.domain_chain_id {
+        info!(
+            domain_chain_id,
+            l1_chain_id = node_config.chain_id,
+            "serving the triedb of a private domain"
+        );
+    }
 
     // Configure the rpc server with or without metrics
     let app = match with_metrics {

@@ -26,3 +26,12 @@ pub enum CallKind {
     Create2 = 5,
     SelfDestruct = 6,
 }
+
+impl CallKind {
+    pub fn can_transfer_value(self) -> bool {
+        match self {
+            Self::Call | Self::Create | Self::Create2 | Self::SelfDestruct => true,
+            Self::StaticCall | Self::DelegateCall | Self::CallCode => false,
+        }
+    }
+}

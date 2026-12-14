@@ -156,12 +156,7 @@ impl BitmapIndexable for StoredTraceQueryItem {
             filters.push(BitmapFilterValue::TopLevel);
         }
 
-        if !reverted
-            && matches!(
-                r#type,
-                CallKind::Call | CallKind::Create | CallKind::Create2 | CallKind::SelfDestruct
-            )
-        {
+        if !reverted && r#type.can_transfer_value() {
             filters.push(BitmapFilterValue::HasTransfer);
         }
 
