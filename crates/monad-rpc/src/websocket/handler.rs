@@ -683,321 +683,320 @@ fn parse_request<'p>(body: &'p bytes::Bytes) -> Result<Request<'p>, JsonRpcError
     Ok(request)
 }
 
-// TODO(andr-dev): Re-enable tests after fixing test fixtures
-// #[cfg(test)]
-// mod tests {
-//     use std::time::Duration;
-//
-//     use actix_http::{ws, ws::Frame};
-//     use actix_web::{web, App};
-//     use awc::error::WsClientError;
-//     use bytes::Bytes;
-//     use futures_util::{SinkExt as _, StreamExt as _};
-//     use monad_event_ring::SnapshotEventRing;
-//     use serde_json::json;
-//
-//     use super::ws_handler;
-//     use crate::{
-//         event::EventServer,
-//         handlers::resources::MonadRpcResources,
-//         txpool::EthTxPoolBridgeClient,
-//         types::{
-//             eth_json::{EthSubscribeResult, FixedData},
-//             ethhex,
-//         },
-//         websocket::handler::{ConnectionLimit, SubscriptionLimit},
-//     };
-//
-//     fn create_test_server() -> actix_test::TestServer {
-//         const SNAPSHOT_NAME: &str = "ETHEREUM_MAINNET_30B_15M";
-//         const SNAPSHOT_ZSTD_BYTES: &[u8] = include_bytes!(
-//             "../../../monad-execution/rust/crates/monad-exec-events/test/data/exec-events-emn-30b-15m/snapshot.zst"
-//         );
-//
-//         let snapshot =
-//             SnapshotEventRing::new_from_zstd_bytes(SNAPSHOT_NAME, SNAPSHOT_ZSTD_BYTES, None)
-//                 .unwrap();
-//
-//         let event_server_client =
-//             EventServer::start_for_testing_with_delay(snapshot, Duration::from_secs(1));
-//
-//         let app_state = MonadRpcResources {
-//             txpool_bridge_client: Some(EthTxPoolBridgeClient::for_testing()),
-//             eth_call_handler: None,
-//             chain_id: 1337,
-//             data_provider: None,
-//             event_server_client: Some(event_server_client),
-//             batch_request_limit: 5,
-//             batch_concurrent_limit: 5,
-//             max_response_size: 25_000_000,
-//             allow_unprotected_txs: false,
-//             logs_max_block_range: 1000,
-//             eth_send_raw_transaction_sync_default_timeout_ms: 2_000,
-//             eth_send_raw_transaction_sync_max_timeout_ms: 10_000,
-//             dry_run_get_logs_index: false,
-//             use_eth_get_logs_index: false,
-//             max_finalized_block_cache_len: 200,
-//             enable_eth_simulate_v1: false,
-//             metrics: None,
-//             rpc_comparator: None,
-//             feehistory_limiter: std::sync::Arc::new(tokio::sync::Semaphore::new(100)),
-//         };
-//         let conn_limit = ConnectionLimit::new(100);
-//         let sub_limit = SubscriptionLimit(100);
-//
-//         actix_test::start(move || {
-//             App::new()
-//                 .app_data(web::JsonConfig::default().limit(8192))
-//                 .app_data(web::Data::new(app_state.clone()))
-//                 .app_data(web::Data::new(conn_limit.clone()))
-//                 .app_data(web::Data::new(sub_limit.clone()))
-//                 .service(web::resource("/ws/").route(web::get().to(ws_handler)))
-//         })
-//     }
-//
-//     #[actix_rt::test]
-//     async fn websocket_wait_for_ping() {
-//         let mut server = create_test_server();
-//         let mut framed = server.ws_at("/ws/").await.unwrap();
-//         let frame = framed.next().await.unwrap().unwrap();
-//         assert_eq!(frame, Frame::Ping(Bytes::from_static(b"")));
-//         framed
-//             .send(ws::Message::Pong(Bytes::from_static(b"")))
-//             .await
-//             .unwrap();
-//     }
-//
-//     #[actix_rt::test]
-//     async fn websocket_eth_subscribe() {
-//         let mut server: actix_test::TestServer = create_test_server();
-//         let mut framed = server.ws_at("/ws/").await.unwrap();
-//
-//         let _frame = framed.next().await.unwrap().unwrap();
-//         let body = json!({
-//             "jsonrpc": "2.0",
-//             "method": "eth_subscribe",
-//             "params": ["newHeads"],
-//             "id": 1
-//         });
-//
-//         framed
-//             .send(ws::Message::Text(body.to_string().into()))
-//             .await
-//             .unwrap();
-//         let frame = framed.next().await.unwrap().unwrap();
-//
-//         assert!(matches!(frame, Frame::Text(_)));
-//         let subscription_id = if let Frame::Text(resp) = frame {
-//             let resp: serde_json::Value = serde_json::from_slice(&resp).unwrap();
-//             let resp: crate::types::jsonrpc::Response = serde_json::from_value(resp).unwrap();
-//             let resp: FixedData<16> = serde_json::from_str(resp.result.unwrap().get()).unwrap();
-//             resp
-//         } else {
-//             panic!("Expected a text frame");
-//         };
-//
-//         // Receive some messages, then unsubscribe
-//         let mut count: usize = 0;
-//         loop {
-//             if let Some(frame) = framed.next().await {
-//                 if let Ok(frame) = frame {
-//                     match frame {
-//                         Frame::Ping(_) => {
-//                             framed
-//                                 .send(ws::Message::Pong(Bytes::from_static(b"")))
-//                                 .await
-//                                 .unwrap();
-//                         }
-//                         Frame::Text(update) => {
-//                             let update: crate::types::jsonrpc::Notification<EthSubscribeResult> =
-//                                 serde_json::from_slice(&update).unwrap();
-//                             assert_eq!(update.params.subscription.0, subscription_id.0);
-//                         }
-//                         _ => panic!("unexpected frame"),
-//                     }
-//                 }
-//                 count += 1;
-//             }
-//
-//             if count > 2 {
-//                 let body = json!({
-//                     "jsonrpc": "2.0",
-//                     "method": "eth_unsubscribe",
-//                     "params": [ethhex::encode_bytes(&subscription_id.0)],
-//                     "id": 1
-//                 });
-//
-//                 framed
-//                     .send(ws::Message::Text(body.to_string().into()))
-//                     .await
-//                     .unwrap();
-//
-//                 loop {
-//                     let frame = framed.next().await.unwrap().unwrap();
-//                     assert!(matches!(frame, Frame::Text(_)));
-//                     if let Frame::Text(resp) = frame {
-//                         let resp: serde_json::Value = serde_json::from_slice(&resp).unwrap();
-//                         let resp: crate::types::jsonrpc::Response =
-//                             match serde_json::from_value(resp) {
-//                                 Ok(resp) => resp,
-//                                 Err(_) => continue,
-//                             };
-//                         let resp: bool = serde_json::from_str(resp.result.unwrap().get()).unwrap();
-//                         assert!(resp);
-//                         return;
-//                     } else {
-//                         panic!("Expected a text frame");
-//                     };
-//                 }
-//             }
-//         }
-//     }
-//
-//     #[actix_rt::test]
-//     async fn websocket_multiple_connections() {
-//         // Create a test server with two connections
-//         let mut server = create_test_server();
-//         let mut conn0 = server.ws_at("/ws/").await.unwrap();
-//         let mut conn1 = server.ws_at("/ws/").await.unwrap();
-//
-//         // Subscribe both connections to newHeads
-//         let body = json!({
-//             "jsonrpc": "2.0",
-//             "method": "eth_subscribe",
-//             "params": ["newHeads"],
-//             "id": 1
-//         });
-//
-//         // Send subscription requests
-//         conn0
-//             .send(ws::Message::Text(body.to_string().into()))
-//             .await
-//             .unwrap();
-//         conn1
-//             .send(ws::Message::Text(body.to_string().into()))
-//             .await
-//             .unwrap();
-//
-//         // Handle initial ping and subscription responses
-//         let mut frames0 = Vec::new();
-//         let mut frames1 = Vec::new();
-//
-//         // Collect initial frames (ping + subscription response)
-//         for _ in 0..2 {
-//             frames0.push(conn0.next().await.unwrap().unwrap());
-//             frames1.push(conn1.next().await.unwrap().unwrap());
-//         }
-//
-//         // Both connections should receive the block update
-//         let mut update0 = None;
-//         let mut update1 = None;
-//
-//         // Keep reading until we get updates or timeout
-//         let start = std::time::Instant::now();
-//         let timeout = std::time::Duration::from_secs(5);
-//
-//         while (update0.is_none() || update1.is_none()) && start.elapsed() < timeout {
-//             tokio::select! {
-//                 frame = conn0.next(), if update0.is_none() => {
-//                     if let Some(Ok(frame)) = frame {
-//                         update0 = Some(frame);
-//                     }
-//                 }
-//                 frame = conn1.next(), if update1.is_none() => {
-//                     if let Some(Ok(frame)) = frame {
-//                         update1 = Some(frame);
-//                     }
-//                 }
-//             }
-//         }
-//
-//         assert!(
-//             update0.is_some(),
-//             "Connection 0 did not receive block update"
-//         );
-//         assert!(
-//             update1.is_some(),
-//             "Connection 1 did not receive block update"
-//         );
-//     }
-//
-//     #[actix_rt::test]
-//     async fn websocket_connection_limit() {
-//         let server = create_test_server();
-//
-//         let mut live = Vec::new();
-//
-//         for n in 0..=101 {
-//             let url = format!("{}ws/", server.url(""));
-//             let res = actix_test::Client::new().ws(url).connect().await;
-//
-//             match (n, res) {
-//                 // first 100 must succeed
-//                 (0..=99, Ok((_resp, framed))) => live.push(framed),
-//
-//                 // 101-st (n == 100) must fail with 503
-//                 (100, Err(WsClientError::InvalidResponseStatus(code))) => {
-//                     assert_eq!(code, actix_web::http::StatusCode::SERVICE_UNAVAILABLE);
-//
-//                     for mut ws in live.drain(0..100) {
-//                         // graceful close; ignore errors
-//                         let _ = ws
-//                             .send(ws::Message::Close(Some(ws::CloseReason {
-//                                 code: ws::CloseCode::Normal,
-//                                 description: None,
-//                             })))
-//                             .await;
-//                     }
-//                 }
-//                 (101, Ok((_resp, framed))) => live.push(framed),
-//                 (i, Ok(_)) => panic!("conn {} unexpectedly succeeded", i),
-//                 (i, Err(e)) => panic!("conn {} failed: {:?}", i, e),
-//             }
-//         }
-//     }
-//
-//     #[actix_rt::test]
-//     async fn websocket_subscription_limit() {
-//         let server = create_test_server();
-//
-//         let url = format!("{}ws/", server.url(""));
-//         let (_res, mut conn) = actix_test::Client::new().ws(url).connect().await.unwrap();
-//
-//         // Create 101 subscriptions
-//         for n in 0..=101 {
-//             conn.send(ws::Message::Text(
-//                 json!({
-//                     "jsonrpc": "2.0",
-//                     "method": "eth_subscribe",
-//                     "params": ["newHeads"],
-//                     "id": n
-//                 })
-//                 .to_string()
-//                 .into(),
-//             ))
-//             .await
-//             .unwrap();
-//
-//             let frame = conn.next().await.unwrap().unwrap();
-//
-//             match frame {
-//                 ws::Frame::Text(text) => {
-//                     let msg: serde_json::Value = serde_json::from_slice(&text).unwrap();
-//                     if n == 101 {
-//                         assert_eq!(
-//                             msg["error"]["message"],
-//                             "WebSocket subscription limit reached"
-//                         );
-//                         break;
-//                     }
-//                 }
-//                 ws::Frame::Ping(_) => {
-//                     conn.send(ws::Message::Pong(Bytes::from_static(b"")))
-//                         .await
-//                         .unwrap();
-//                 }
-//                 _ => panic!("Unexpected frame type"),
-//             }
-//         }
-//     }
-// }
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use actix_http::{ws, ws::Frame};
+    use actix_web::{web, App};
+    use awc::error::WsClientError;
+    use bytes::Bytes;
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use monad_event_ring::SnapshotEventRing;
+    use serde_json::json;
+
+    use super::ws_handler;
+    use crate::{
+        event::EventServer,
+        handlers::resources::MonadRpcResources,
+        txpool::EthTxPoolBridgeClient,
+        types::{
+            eth_json::{EthSubscribeResult, FixedData},
+            ethhex,
+        },
+        websocket::handler::{ConnectionLimit, SubscriptionLimit},
+    };
+
+    fn create_test_server() -> actix_test::TestServer {
+        const SNAPSHOT_NAME: &str = "ETHEREUM_MAINNET_30B_15M";
+
+        let snapshot = SnapshotEventRing::new_from_zstd_bytes(
+            SNAPSHOT_NAME,
+            &monad_exec_events::test_utils::mainnet_30b_15m::snapshot(),
+            None,
+        )
+        .unwrap();
+
+        let event_server_client =
+            EventServer::start_for_testing_with_delay(snapshot, Duration::from_secs(1));
+
+        let app_state = MonadRpcResources {
+            txpool_bridge_client: Some(EthTxPoolBridgeClient::for_testing()),
+            eth_call_handler: None,
+            chain_id: 1337,
+            data_provider: None,
+            event_server_client: Some(event_server_client),
+            batch_request_limit: 5,
+            batch_concurrent_limit: 5,
+            max_response_size: 25_000_000,
+            allow_unprotected_txs: false,
+            logs_max_block_range: 1000,
+            eth_send_raw_transaction_sync_default_timeout_ms: 2_000,
+            eth_send_raw_transaction_sync_max_timeout_ms: 10_000,
+            dry_run_get_logs_index: false,
+            use_eth_get_logs_index: false,
+            max_finalized_block_cache_len: 200,
+            enable_eth_simulate_v1: false,
+            metrics: None,
+            rpc_comparator: None,
+            feehistory_limiter: std::sync::Arc::new(tokio::sync::Semaphore::new(100)),
+        };
+        let conn_limit = ConnectionLimit::new(100);
+        let sub_limit = SubscriptionLimit(100);
+
+        actix_test::start(move || {
+            App::new()
+                .app_data(web::JsonConfig::default().limit(8192))
+                .app_data(web::Data::new(app_state.clone()))
+                .app_data(web::Data::new(conn_limit.clone()))
+                .app_data(web::Data::new(sub_limit.clone()))
+                .service(web::resource("/ws/").route(web::get().to(ws_handler)))
+        })
+    }
+
+    #[actix_rt::test]
+    async fn websocket_wait_for_ping() {
+        let mut server = create_test_server();
+        let mut framed = server.ws_at("/ws/").await.unwrap();
+        let frame = framed.next().await.unwrap().unwrap();
+        assert_eq!(frame, Frame::Ping(Bytes::from_static(b"")));
+        framed
+            .send(ws::Message::Pong(Bytes::from_static(b"")))
+            .await
+            .unwrap();
+    }
+
+    #[actix_rt::test]
+    async fn websocket_eth_subscribe() {
+        let mut server: actix_test::TestServer = create_test_server();
+        let mut framed = server.ws_at("/ws/").await.unwrap();
+
+        let _frame = framed.next().await.unwrap().unwrap();
+        let body = json!({
+            "jsonrpc": "2.0",
+            "method": "eth_subscribe",
+            "params": ["newHeads"],
+            "id": 1
+        });
+
+        framed
+            .send(ws::Message::Text(body.to_string().into()))
+            .await
+            .unwrap();
+        let frame = framed.next().await.unwrap().unwrap();
+
+        assert!(matches!(frame, Frame::Text(_)));
+        let subscription_id = if let Frame::Text(resp) = frame {
+            let resp: serde_json::Value = serde_json::from_slice(&resp).unwrap();
+            let resp: crate::types::jsonrpc::Response = serde_json::from_value(resp).unwrap();
+            let resp: FixedData<16> = serde_json::from_str(resp.result.unwrap().get()).unwrap();
+            resp
+        } else {
+            panic!("Expected a text frame");
+        };
+
+        // Receive some messages, then unsubscribe
+        let mut count: usize = 0;
+        loop {
+            if let Some(frame) = framed.next().await {
+                if let Ok(frame) = frame {
+                    match frame {
+                        Frame::Ping(_) => {
+                            framed
+                                .send(ws::Message::Pong(Bytes::from_static(b"")))
+                                .await
+                                .unwrap();
+                        }
+                        Frame::Text(update) => {
+                            let update: crate::types::jsonrpc::Notification<EthSubscribeResult> =
+                                serde_json::from_slice(&update).unwrap();
+                            assert_eq!(update.params.subscription.0, subscription_id.0);
+                        }
+                        _ => panic!("unexpected frame"),
+                    }
+                }
+                count += 1;
+            }
+
+            if count > 2 {
+                let body = json!({
+                    "jsonrpc": "2.0",
+                    "method": "eth_unsubscribe",
+                    "params": [ethhex::encode_bytes(&subscription_id.0)],
+                    "id": 1
+                });
+
+                framed
+                    .send(ws::Message::Text(body.to_string().into()))
+                    .await
+                    .unwrap();
+
+                loop {
+                    let frame = framed.next().await.unwrap().unwrap();
+                    assert!(matches!(frame, Frame::Text(_)));
+                    if let Frame::Text(resp) = frame {
+                        let resp: serde_json::Value = serde_json::from_slice(&resp).unwrap();
+                        let resp: crate::types::jsonrpc::Response =
+                            match serde_json::from_value(resp) {
+                                Ok(resp) => resp,
+                                Err(_) => continue,
+                            };
+                        let resp: bool = serde_json::from_str(resp.result.unwrap().get()).unwrap();
+                        assert!(resp);
+                        return;
+                    } else {
+                        panic!("Expected a text frame");
+                    };
+                }
+            }
+        }
+    }
+
+    #[actix_rt::test]
+    async fn websocket_multiple_connections() {
+        // Create a test server with two connections
+        let mut server = create_test_server();
+        let mut conn0 = server.ws_at("/ws/").await.unwrap();
+        let mut conn1 = server.ws_at("/ws/").await.unwrap();
+
+        // Subscribe both connections to newHeads
+        let body = json!({
+            "jsonrpc": "2.0",
+            "method": "eth_subscribe",
+            "params": ["newHeads"],
+            "id": 1
+        });
+
+        // Send subscription requests
+        conn0
+            .send(ws::Message::Text(body.to_string().into()))
+            .await
+            .unwrap();
+        conn1
+            .send(ws::Message::Text(body.to_string().into()))
+            .await
+            .unwrap();
+
+        // Handle initial ping and subscription responses
+        let mut frames0 = Vec::new();
+        let mut frames1 = Vec::new();
+
+        // Collect initial frames (ping + subscription response)
+        for _ in 0..2 {
+            frames0.push(conn0.next().await.unwrap().unwrap());
+            frames1.push(conn1.next().await.unwrap().unwrap());
+        }
+
+        // Both connections should receive the block update
+        let mut update0 = None;
+        let mut update1 = None;
+
+        // Keep reading until we get updates or timeout
+        let start = std::time::Instant::now();
+        let timeout = std::time::Duration::from_secs(5);
+
+        while (update0.is_none() || update1.is_none()) && start.elapsed() < timeout {
+            tokio::select! {
+                frame = conn0.next(), if update0.is_none() => {
+                    if let Some(Ok(frame)) = frame {
+                        update0 = Some(frame);
+                    }
+                }
+                frame = conn1.next(), if update1.is_none() => {
+                    if let Some(Ok(frame)) = frame {
+                        update1 = Some(frame);
+                    }
+                }
+            }
+        }
+
+        assert!(
+            update0.is_some(),
+            "Connection 0 did not receive block update"
+        );
+        assert!(
+            update1.is_some(),
+            "Connection 1 did not receive block update"
+        );
+    }
+
+    #[actix_rt::test]
+    async fn websocket_connection_limit() {
+        let server = create_test_server();
+
+        let mut live = Vec::new();
+
+        for n in 0..=101 {
+            let url = format!("{}ws/", server.url(""));
+            let res = actix_test::Client::new().ws(url).connect().await;
+
+            match (n, res) {
+                // first 100 must succeed
+                (0..=99, Ok((_resp, framed))) => live.push(framed),
+
+                // 101-st (n == 100) must fail with 503
+                (100, Err(WsClientError::InvalidResponseStatus(code))) => {
+                    assert_eq!(code, actix_web::http::StatusCode::SERVICE_UNAVAILABLE);
+
+                    for mut ws in live.drain(0..100) {
+                        // graceful close; ignore errors
+                        let _ = ws
+                            .send(ws::Message::Close(Some(ws::CloseReason {
+                                code: ws::CloseCode::Normal,
+                                description: None,
+                            })))
+                            .await;
+                    }
+                }
+                (101, Ok((_resp, framed))) => live.push(framed),
+                (i, Ok(_)) => panic!("conn {} unexpectedly succeeded", i),
+                (i, Err(e)) => panic!("conn {} failed: {:?}", i, e),
+            }
+        }
+    }
+
+    #[actix_rt::test]
+    async fn websocket_subscription_limit() {
+        let server = create_test_server();
+
+        let url = format!("{}ws/", server.url(""));
+        let (_res, mut conn) = actix_test::Client::new().ws(url).connect().await.unwrap();
+
+        // Create 101 subscriptions
+        for n in 0..=101 {
+            conn.send(ws::Message::Text(
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "eth_subscribe",
+                    "params": ["newHeads"],
+                    "id": n
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+
+            let frame = conn.next().await.unwrap().unwrap();
+
+            match frame {
+                ws::Frame::Text(text) => {
+                    let msg: serde_json::Value = serde_json::from_slice(&text).unwrap();
+                    if n == 101 {
+                        assert_eq!(
+                            msg["error"]["message"],
+                            "WebSocket subscription limit reached"
+                        );
+                        break;
+                    }
+                }
+                ws::Frame::Ping(_) => {
+                    conn.send(ws::Message::Pong(Bytes::from_static(b"")))
+                        .await
+                        .unwrap();
+                }
+                _ => panic!("Unexpected frame type"),
+            }
+        }
+    }
+}

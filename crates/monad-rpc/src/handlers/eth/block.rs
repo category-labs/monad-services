@@ -22,7 +22,8 @@ use crate::{
     data::DataProvider,
     types::{
         eth_json::{
-            BlockTagOrHash, BlockTags, EthHash, MonadBlock, MonadTransactionReceipt, Quantity,
+            BlockTagOrHash, BlockTags, EthHash, MonadBlock, MonadTransaction,
+            MonadTransactionReceipt, Quantity,
         },
         jsonrpc::{ChainStateResultMap, JsonRpcResult},
     },
@@ -79,7 +80,7 @@ pub async fn monad_eth_getBlockByHash<T: Triedb>(
         )
         .await
         .map_present_and_no_err(|block| MonadEthGetBlock {
-            block: MonadBlock(block),
+            block: MonadBlock(block.map_transactions(MonadTransaction)),
         })
 }
 
@@ -105,7 +106,7 @@ pub async fn monad_eth_getBlockByNumber<T: Triedb>(
         )
         .await
         .map_present_and_no_err(|block| MonadEthGetBlock {
-            block: MonadBlock(block),
+            block: MonadBlock(block.map_transactions(MonadTransaction)),
         })
 }
 
