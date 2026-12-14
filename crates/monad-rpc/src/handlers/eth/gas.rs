@@ -1362,7 +1362,11 @@ mod tests {
         let data_provider = DataProvider::new(None, Arc::new(MockTriedb::default()), None);
         let err = monad_eth_fillTransaction(
             &data_provider,
-            &mock_eth_call_handler_config(),
+            &EthCallHandlerConfig {
+                // a supported chain, so the type check is what rejects the request
+                execution_chain_id: 1,
+                ..mock_eth_call_handler_config()
+            },
             &executor,
             1,
             MonadEthFillTransactionParams { tx },
