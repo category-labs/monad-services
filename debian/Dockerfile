@@ -22,6 +22,7 @@ ARG STRIP_SYMBOLS
 RUN --mount=type=cache,id=monad-services-cargo-registry,target=/root/.cargo/registry \
     --mount=type=cache,id=monad-services-cargo-git,target=/root/.cargo/git \
     --mount=type=cache,id=monad-services-target,target=/src/target \
+    --mount=type=secret,id=monad-services-git-netrc,target=/root/.netrc \
     CARGO_NET_GIT_FETCH_WITH_CLI=true \
     DEB_OUTPUT_DIR=/out PACKAGE_VERSION="$PACKAGE_VERSION" STRIP_SYMBOLS="$STRIP_SYMBOLS" \
     ./debian/scripts/package-deb
