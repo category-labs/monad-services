@@ -17,29 +17,35 @@ use eyre::bail;
 use monad_archive::{
     cli::set_source_and_sink_metrics, model::logs_index::LogsIndexArchiver, prelude::*,
 };
+use tokio::runtime::Builder;
+use tracing::info;
 
-mod index_worker;
-
-use index_worker::index_worker;
-use tracing::{info, Level};
-
-use crate::{migrate_capped::migrate_to_uncapped, migrate_logs::run_migrate_logs};
+pub(super) use self::cli::CliArgs as MonadArchiveCliIndexArgs;
+use self::{
+    cli::{Cli, Commands, ParsedCli},
+    index_worker::index_worker,
+    migrate_capped::migrate_to_uncapped,
+    migrate_logs::run_migrate_logs,
+};
+use crate::shared::{with_async_runtime, with_tracing};
 
 mod cli;
+mod index_worker;
 mod migrate_capped;
 mod migrate_logs;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_max_level(Level::INFO).init();
+pub(super) fn run(args: MonadArchiveCliIndexArgs) -> Result<()> {
+    with_tracing(|| with_async_runtime(Builder::new_multi_thread(), || run_async(args)))
+}
 
-    match cli::Cli::parse() {
-        cli::ParsedCli::Command { command, args } => match command {
-            cli::Commands::MigrateLogs {
+async fn run_async(args: MonadArchiveCliIndexArgs) -> Result<()> {
+    match args.resolve() {
+        ParsedCli::Command { command, args } => match command {
+            Commands::MigrateLogs {
                 start_block,
                 stop_block,
             } => run_migrate_logs(args.into_cli()?, start_block, stop_block).await,
-            cli::Commands::MigrateCapped {
+            Commands::MigrateCapped {
                 db_name,
                 coll_name,
                 batch_size,
@@ -60,7 +66,7 @@ async fn main() -> Result<()> {
                 )
                 .await
             }
-            cli::Commands::SetStartBlock {
+            Commands::SetStartBlock {
                 block,
                 async_backfill,
             } => {
@@ -71,14 +77,14 @@ async fn main() -> Result<()> {
                 run_set_start_block(block, archive_sink, async_backfill).await
             }
         },
-        cli::ParsedCli::Daemon(args) => {
+        ParsedCli::Daemon(args) => {
             info!(?args, "Cli Arguments: ");
             run_indexer(args).await
         }
     }
 }
 
-async fn run_indexer(args: cli::Cli) -> Result<()> {
+async fn run_indexer(args: Cli) -> Result<()> {
     let metrics = Metrics::new(
         args.otel_endpoint,
         "monad-indexer",

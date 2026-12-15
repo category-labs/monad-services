@@ -13,39 +13,40 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#![allow(async_fn_in_trait)]
+use std::process;
 
 use monad_archive::{cli::set_source_and_sink_metrics, kvstore::WritePolicy, prelude::*};
+use tokio::{runtime::Builder, task::JoinHandle};
+
+pub(super) use self::cli::CliArgs as MonadArchiveCliArchiveArgs;
+use self::{
+    bft_archive_worker::bft_block_archive_worker,
+    block_archive_worker::{archive_worker, ArchiveWorkerOpts},
+    cli::Commands,
+    file_checkpointer::file_checkpoint_worker,
+    generic_folder_archiver::recursive_dir_archiver,
+};
+use crate::shared::{with_async_runtime, with_tracing};
 
 mod bft_archive_worker;
 mod block_archive_worker;
+mod cli;
 mod file_checkpointer;
 mod generic_folder_archiver;
 
-use bft_archive_worker::bft_block_archive_worker;
-use block_archive_worker::{archive_worker, ArchiveWorkerOpts};
-use cli::{Commands, ParsedCli};
-use file_checkpointer::file_checkpoint_worker;
-use generic_folder_archiver::recursive_dir_archiver;
-use tokio::task::JoinHandle;
-use tracing::Level;
+pub(super) fn run(args: MonadArchiveCliArchiveArgs) -> Result<()> {
+    with_tracing(|| with_async_runtime(Builder::new_multi_thread(), || run_async(args)))
+}
 
-mod cli;
-
-#[tokio::main(flavor = "multi_thread")]
-async fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_max_level(Level::INFO).init();
-
-    let parsed = cli::Cli::parse();
-
-    // Handle subcommands
-    if let ParsedCli::Command(cmd) = parsed {
-        return handle_command(cmd).await;
+async fn run_async(mut args: MonadArchiveCliArchiveArgs) -> Result<()> {
+    if let Some(command) = args.command.take() {
+        return handle_command(command).await;
     }
 
-    let ParsedCli::Daemon(args) = parsed else {
-        unreachable!()
-    };
+    let args = args.into_cli().unwrap_or_else(|err| {
+        eprintln!("failed to load archive configuration: {err:?}");
+        process::exit(2);
+    });
     info!(?args, "Cli Arguments: ");
 
     let metrics = Metrics::new(

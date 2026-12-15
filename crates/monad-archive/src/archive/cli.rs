@@ -16,21 +16,20 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process,
 };
 
-use clap::{ArgAction, Parser, Subcommand};
+use clap::{ArgAction, Args, Subcommand};
 use eyre::{eyre, Context, Result};
 use monad_archive::cli::{ArchiveArgs, BlockDataReaderArgs};
 use serde::Deserialize;
 
-/// Runtime configuration for the `monad-archiver` binary.
+/// Runtime configuration for `monad-archive archive`.
 ///
 /// Values can come from either a `--config path/to/config.toml` file or from
 /// CLI flags. When both are supplied, CLI arguments win. For example:
 ///
 /// ```text
-/// monad-archiver --config config.toml --max-blocks-per-iteration 50
+/// monad-archive archive --config config.toml --max-blocks-per-iteration 50
 /// ```
 ///
 /// will load every field from `config.toml` and then replace the
@@ -142,37 +141,7 @@ pub struct Cli {
     pub skip_connectivity_check: bool,
 }
 
-/// Result of parsing CLI arguments - either a subcommand or daemon config
-pub enum ParsedCli {
-    /// A subcommand was provided - handle and exit
-    Command(Commands),
-    /// No subcommand - run as daemon with this config
-    Daemon(Cli),
-}
-
 impl Cli {
-    pub fn parse() -> ParsedCli {
-        Self::try_parse().unwrap_or_else(|err| {
-            eprintln!("failed to load monad-archiver configuration: {err:?}");
-            process::exit(2);
-        })
-    }
-
-    pub fn try_parse() -> Result<ParsedCli> {
-        let args = CliArgs::parse();
-        // If a subcommand is provided, return it without requiring daemon args
-        if let Some(command) = args.command {
-            return Ok(ParsedCli::Command(command));
-        }
-        // No subcommand - parse full daemon config (this requires block_data_source, archive_sink, etc.)
-        let (_, cli) = CliArgs {
-            command: None,
-            ..args
-        }
-        .into_cli()?;
-        Ok(ParsedCli::Daemon(cli))
-    }
-
     fn from_sources(config: Option<Cli>, overrides: CliOverrides) -> Result<Self> {
         match config {
             Some(mut cli) => {
@@ -355,9 +324,8 @@ pub enum Commands {
     },
 }
 
-#[derive(Debug, Parser)]
-#[command(name = "monad-archive", about, long_about = None)]
-struct CliArgs {
+#[derive(Debug, Args)]
+pub(crate) struct CliArgs {
     #[command(subcommand)]
     pub command: Option<Commands>,
 
@@ -478,18 +446,18 @@ struct CliArgs {
 }
 
 impl CliArgs {
-    fn into_cli(self) -> Result<(Option<Commands>, Cli)> {
-        let (command, config_path, overrides) = self.into_parts();
+    pub(super) fn into_cli(self) -> Result<Cli> {
+        let (config_path, overrides) = self.into_parts();
         let config = match config_path {
             Some(path) => Some(load_config(&path)?),
             None => None,
         };
-        Ok((command, Cli::from_sources(config, overrides)?))
+        Cli::from_sources(config, overrides)
     }
 
-    fn into_parts(self) -> (Option<Commands>, Option<PathBuf>, CliOverrides) {
+    fn into_parts(self) -> (Option<PathBuf>, CliOverrides) {
         let Self {
-            command,
+            command: _,
             config,
             block_data_source,
             fallback_block_data_source,
@@ -552,7 +520,7 @@ impl CliArgs {
             async_backfill: bool_override(async_backfill),
         };
 
-        (command, config, overrides)
+        (config, overrides)
     }
 }
 
@@ -635,9 +603,20 @@ fn default_additional_dirs_exclude_prefix() -> String {
 mod tests {
     use std::{io::Write, path::PathBuf};
 
+    use clap::Parser;
     use tempfile::NamedTempFile;
 
     use super::*;
+    use crate::{MonadArchiveCli, MonadArchiveCliCommand};
+
+    fn parse_archive_args<const N: usize>(args: [&str; N]) -> CliArgs {
+        let command =
+            MonadArchiveCli::parse_from(["monad-archive", "archive"].into_iter().chain(args));
+        let MonadArchiveCliCommand::Archive(args) = command.command else {
+            unreachable!("expected archive command");
+        };
+        args
+    }
 
     #[test]
     fn toml_deserialization_with_all_fields() {
@@ -802,10 +781,9 @@ mod tests {
         )
         .unwrap();
 
-        let (_, cli) =
-            CliArgs::parse_from(["monad-archiver", "--config", file.path().to_str().unwrap()])
-                .into_cli()
-                .expect("config file should load");
+        let cli = parse_archive_args(["--config", file.path().to_str().unwrap()])
+            .into_cli()
+            .expect("config file should load");
 
         assert_eq!(cli.max_blocks_per_iteration, 222);
         assert_eq!(cli.max_concurrent_blocks, 16);
@@ -843,8 +821,7 @@ mod tests {
         )
         .unwrap();
 
-        let (_, cli) = CliArgs::parse_from([
-            "monad-archiver",
+        let cli = parse_archive_args([
             "--config",
             file.path().to_str().unwrap(),
             "--max-blocks-per-iteration",

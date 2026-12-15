@@ -17,12 +17,19 @@ use std::vec::IntoIter;
 
 use alloy_consensus::Block as AlloyBlock;
 use alloy_rlp::Encodable;
-use clap::Parser;
 use monad_archive::{kvstore::WritePolicy, prelude::*};
 use monad_compress::{brotli::BrotliCompression, CompressionAlgo};
-use tracing::Level;
+use tokio::runtime::Builder;
+
+pub(super) use self::cli::Cli as MonadArchiveCliBlockWriterArgs;
+use self::cli::Mode;
+use crate::shared::{with_async_runtime, with_tracing};
 
 mod cli;
+
+pub(super) fn run(args: MonadArchiveCliBlockWriterArgs) -> Result<()> {
+    with_tracing(|| with_async_runtime(Builder::new_current_thread(), || run_async(args)))
+}
 
 async fn process_block(
     reader: &BlockDataReaderErased,
@@ -75,15 +82,11 @@ async fn process_block(
     Ok(())
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_max_level(Level::INFO).init();
-
-    let args = cli::Cli::parse();
+async fn run_async(args: MonadArchiveCliBlockWriterArgs) -> Result<()> {
     info!(?args, "Cli Arguments: ");
 
     // Handle SetStartBlock separately since it doesn't need shared args
-    if let cli::Mode::SetStartBlock { block, dest_path } = args.mode {
+    if let Mode::SetStartBlock { block, dest_path } = args.mode {
         let fs = FsStorage::new(dest_path, Metrics::none())?;
         set_latest_block(&fs, block).await?;
         println!("Set latest marker: key=\"latest\", block={block}");
@@ -102,8 +105,8 @@ async fn main() -> Result<()> {
     let fs = FsStorage::new(dest_path.clone(), Metrics::none())?;
 
     match args.mode {
-        cli::Mode::SetStartBlock { .. } => unreachable!(),
-        cli::Mode::WriteRange(ref write_range_args) => {
+        Mode::SetStartBlock { .. } => unreachable!(),
+        Mode::WriteRange(ref write_range_args) => {
             tokio::spawn(write_range(
                 shared_args.concurrency,
                 reader,
@@ -115,7 +118,7 @@ async fn main() -> Result<()> {
             ))
             .await?;
         }
-        cli::Mode::Stream(ref stream_args) => {
+        Mode::Stream(ref stream_args) => {
             loop {
                 let Ok(mut start) = get_latest_block(&fs)
                     .await

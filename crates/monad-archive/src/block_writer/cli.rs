@@ -15,17 +15,16 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Subcommand};
 use monad_archive::cli::BlockDataReaderArgs;
 
-#[derive(Debug, Parser)]
-#[command(name = "monad-archive", about, long_about = None)]
+#[derive(Debug, Args)]
 pub struct Cli {
     #[command(subcommand)]
     pub mode: Mode,
 }
 
-#[derive(Debug, Parser)]
+#[derive(Debug, Args)]
 pub struct SharedArgs {
     /// Source to read block data that will be indexed
     #[arg(long, value_parser = clap::value_parser!(BlockDataReaderArgs))]
@@ -84,7 +83,7 @@ impl Mode {
     }
 }
 
-#[derive(Debug, Parser)]
+#[derive(Debug, Args)]
 pub struct StreamArgs {
     #[command(flatten)]
     pub shared_args: SharedArgs,
@@ -98,7 +97,7 @@ pub struct StreamArgs {
     pub max_blocks_per_iter: u64,
 }
 
-#[derive(Debug, Parser)]
+#[derive(Debug, Args)]
 pub struct WriteRangeArgs {
     /// Start block
     #[arg(long)]
