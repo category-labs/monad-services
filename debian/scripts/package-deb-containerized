@@ -5,8 +5,6 @@ CONTAINER_ENGINE=${CONTAINER_ENGINE:?CONTAINER_ENGINE must be set}
 PACKAGE_VERSION=${PACKAGE_VERSION:?PACKAGE_VERSION must be set}
 STRIP_SYMBOLS=${STRIP_SYMBOLS:?STRIP_SYMBOLS must be set}
 DEB_OUTPUT_DIR=${DEB_OUTPUT_DIR:?DEB_OUTPUT_DIR must be set}
-# Optional short-lived netrc forwarded as a BuildKit secret so the hermetic cargo
-# build can authenticate to private git deps (monad-bft-private).
 GIT_NETRC_FILE=${GIT_NETRC_FILE:-}
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -14,11 +12,8 @@ cd "$root_dir"
 
 mkdir -p "$DEB_OUTPUT_DIR"
 
-# Collect the optional secret in positional parameters so a credential path that
-# contains spaces survives as a single argument (no word-splitting).
-set --
 if [ -n "$GIT_NETRC_FILE" ]; then
-  set -- --secret "id=monad-services-git-netrc,src=$GIT_NETRC_FILE"
+  set -- "$@" --secret "id=monad-services-git-netrc,src=$GIT_NETRC_FILE"
 fi
 
 "$CONTAINER_ENGINE" build \
