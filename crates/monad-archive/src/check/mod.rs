@@ -19,11 +19,21 @@
 //! blocks, receipts, and traces across multiple archival replicas. It detects
 //! and reports inconsistencies, missing data, and corrupted blocks.
 
-use clap::Parser;
 use eyre::Result;
-use model::CheckerModel;
 use monad_archive::{cli::get_aws_config, prelude::*};
+use tokio::runtime::Builder;
 use tracing_subscriber::EnvFilter;
+
+pub(super) use self::cli::Cli as MonadArchiveCliCheckArgs;
+use self::{
+    checker::checker_worker,
+    cli::{InspectorCommand, Mode},
+    fault_fixer::run_fixer,
+    inspector::{inspect_block, list_fault_ranges, status},
+    model::CheckerModel,
+    rechecker_v2::{rechecker_v2_standalone, rechecker_v2_worker},
+};
+use crate::shared::with_async_runtime;
 
 mod checker;
 mod cli;
@@ -35,22 +45,21 @@ mod rechecker_v2;
 /// Number of blocks to check per iteration and the number of blocks per stored object.
 /// This value determines the granularity of fault detection and storage.
 /// A chunk is the smallest unit of blocks that can be rechecked or have faults cleared.
-pub const CHUNK_SIZE: u64 = 1000;
+const CHUNK_SIZE: u64 = 1000;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    // Initialize logging
+pub(super) fn run(args: MonadArchiveCliCheckArgs) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::builder()
-                .with_default_directive("monad_archive_checker=debug".parse()?)
+                .with_default_directive("monad_archive::check=debug".parse()?)
                 .from_env_lossy(),
         )
         .init();
+    with_async_runtime(Builder::new_multi_thread(), || run_async(args))
+}
 
-    // Parse command line arguments
-    let args = cli::Cli::parse();
-    info!("Starting monad-archive-checker with mode: {:?}", args.mode);
+async fn run_async(args: MonadArchiveCliCheckArgs) -> Result<()> {
+    info!("Starting archive check with mode: {:?}", args.mode);
 
     if let Some(max_compute_threads) = args.max_compute_threads.as_ref() {
         rayon::ThreadPoolBuilder::new()
@@ -83,7 +92,7 @@ async fn main() -> Result<()> {
     let s3 = Bucket::new(args.bucket.clone(), &aws_config, metrics.clone());
 
     match args.mode {
-        cli::Mode::Checker(checker_args) => {
+        Mode::Checker(checker_args) => {
             info!(
                 "Starting in checker mode with min_lag_from_tip: {}",
                 checker_args.min_lag_from_tip
@@ -101,7 +110,7 @@ async fn main() -> Result<()> {
             info!("Recheck frequency set to {:?}", recheck_freq);
 
             // Start the checker worker task
-            let checker_handle = tokio::spawn(checker::checker_worker(
+            let checker_handle = tokio::spawn(checker_worker(
                 model.clone(),
                 checker_args.min_lag_from_tip,
                 metrics.clone(),
@@ -111,7 +120,7 @@ async fn main() -> Result<()> {
             // Start the rechecker worker if enabled
             let rechecker_handle = if !checker_args.disable_rechecker {
                 info!("Starting rechecker worker (runs alongside checker)");
-                tokio::spawn(rechecker_v2::rechecker_v2_worker(
+                tokio::spawn(rechecker_v2_worker(
                     recheck_freq,
                     model.clone(),
                     metrics.clone(),
@@ -125,7 +134,7 @@ async fn main() -> Result<()> {
             checker_handle.await??;
             rechecker_handle.await??;
         }
-        cli::Mode::Rechecker(rechecker_args) => {
+        Mode::Rechecker(rechecker_args) => {
             info!(
                 "Starting in rechecker mode with recheck_freq_min: {}, dry_run: {}, worker: {}, start: {:?}, end: {:?}, force_recheck: {}",
                 rechecker_args.recheck_freq_min, rechecker_args.dry_run, rechecker_args.worker, rechecker_args.start, rechecker_args.end, rechecker_args.force_recheck
@@ -133,7 +142,7 @@ async fn main() -> Result<()> {
             let model = CheckerModel::new(s3, &metrics, None).await?;
             let recheck_freq = Duration::from_secs_f64(rechecker_args.recheck_freq_min * 60.);
 
-            tokio::spawn(rechecker_v2::rechecker_v2_standalone(
+            tokio::spawn(rechecker_v2_standalone(
                 recheck_freq,
                 model,
                 metrics,
@@ -146,7 +155,7 @@ async fn main() -> Result<()> {
             ))
             .await??;
         }
-        cli::Mode::FaultFixer(fixer_args) => {
+        Mode::FaultFixer(fixer_args) => {
             info!(
                 "Starting in fault fixer mode [commit_changes: {}, verify: {}]",
                 fixer_args.commit_changes, fixer_args.verify
@@ -156,7 +165,7 @@ async fn main() -> Result<()> {
 
             info!("Running fault fixer on replicas: {:?}", fixer_args.replicas);
 
-            let (total_fixed, total_failed) = fault_fixer::run_fixer(
+            let (total_fixed, total_failed) = run_fixer(
                 &model,
                 &metrics,
                 !fixer_args.commit_changes,
@@ -180,37 +189,37 @@ async fn main() -> Result<()> {
                 );
             }
         }
-        cli::Mode::Inspector(inspector_args) => {
+        Mode::Inspector(inspector_args) => {
             info!("Starting in inspector mode");
 
             let model = CheckerModel::new(s3, &metrics, None).await?;
 
             match inspector_args.command {
-                cli::InspectorCommand::Status => {
+                InspectorCommand::Status => {
                     info!("Displaying checker status");
-                    inspector::status(&model).await?;
+                    status(&model).await?;
                 }
-                cli::InspectorCommand::ListFaults {
+                InspectorCommand::ListFaults {
                     summary,
                     start,
                     end,
                     replica,
                 } => {
                     info!("Listing all fault ranges (summary: {})", summary);
-                    inspector::list_fault_ranges(&model, summary, start, end, replica).await?;
+                    list_fault_ranges(&model, summary, start, end, replica).await?;
                 }
-                cli::InspectorCommand::InspectBlock {
+                InspectorCommand::InspectBlock {
                     block_num,
                     format,
                     raw,
                 } => {
                     info!("Inspecting block {} with format {:?}", block_num, format);
-                    inspector::inspect_block(&model, block_num, format, raw).await?;
+                    inspect_block(&model, block_num, format, raw).await?;
                 }
             }
         }
     }
 
-    info!("monad-archive-checker completed successfully");
+    info!("Archive check completed successfully");
     Ok(())
 }

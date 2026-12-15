@@ -15,7 +15,7 @@
 
 use std::process;
 
-use clap::{error::ErrorKind, ArgAction, CommandFactory, Parser, Subcommand};
+use clap::{error::ErrorKind, ArgAction, Args, CommandFactory, Subcommand};
 use eyre::{eyre, Result};
 use monad_archive::cli::{ArchiveArgs, BlockDataReaderArgs};
 
@@ -41,42 +41,7 @@ pub enum ParsedCli {
     Daemon(Cli),
 }
 
-impl Cli {
-    pub fn parse() -> ParsedCli {
-        let mut args = match CliArgs::try_parse() {
-            Ok(args) => args,
-            Err(err) => match err.kind() {
-                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
-                    let _ = err.print();
-                    process::exit(0);
-                }
-                _ => {
-                    eprintln!("failed to parse monad-indexer args: {err:?}");
-                    process::exit(2);
-                }
-            },
-        };
-
-        if let Some(command) = std::mem::take(&mut args.command) {
-            if let Err(err) = args.validate_command(&command) {
-                let _ = err.print();
-                process::exit(2);
-            }
-            return ParsedCli::Command { command, args };
-        }
-
-        match args.into_cli() {
-            Ok(cli) => ParsedCli::Daemon(cli),
-            Err(err) => {
-                eprintln!("failed to load monad-indexer configuration: {err:?}");
-                process::exit(2);
-            }
-        }
-    }
-}
-
-#[derive(Debug, Parser)]
-#[command(name = "monad-indexer", about, long_about = None)]
+#[derive(Debug, Args)]
 pub struct CliArgs {
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -136,6 +101,23 @@ pub struct CliArgs {
 }
 
 impl CliArgs {
+    pub(super) fn resolve(mut self) -> ParsedCli {
+        if let Some(command) = self.command.take() {
+            if let Err(err) = self.validate_command(&command) {
+                err.exit();
+            }
+            return ParsedCli::Command {
+                command,
+                args: self,
+            };
+        }
+
+        ParsedCli::Daemon(self.into_cli().unwrap_or_else(|err| {
+            eprintln!("failed to load index configuration: {err:?}");
+            process::exit(2);
+        }))
+    }
+
     pub fn into_cli(self) -> Result<Cli> {
         let CliArgs {
             command: _,
@@ -185,7 +167,9 @@ impl CliArgs {
     }
 
     fn missing_archive_sink_error() -> clap::Error {
-        CliArgs::command().error(
+        let mut root = crate::MonadArchiveCli::command();
+        root.build();
+        root.find_subcommand_mut("index").unwrap().error(
             ErrorKind::MissingRequiredArgument,
             "The following required argument was not provided: --archive-sink <ARCHIVE_SINK>",
         )
@@ -237,6 +221,15 @@ mod tests {
     use monad_archive::cli::{ArchiveArgs, AwsCliArgs, BlockDataReaderArgs};
 
     use super::*;
+    use crate::{MonadArchiveCli, MonadArchiveCliCommand};
+
+    fn parse_index_args<const N: usize>(args: [&str; N]) -> CliArgs {
+        let cli = MonadArchiveCli::parse_from(["monad-archive", "index"].into_iter().chain(args));
+        let MonadArchiveCliCommand::Index(args) = cli.command else {
+            unreachable!("expected index command");
+        };
+        args
+    }
 
     fn make_aws_block_data_source() -> BlockDataReaderArgs {
         BlockDataReaderArgs::Aws(AwsCliArgs {
@@ -343,15 +336,13 @@ mod tests {
 
     #[test]
     fn clap_parses_set_start_block_with_global_archive_sink() {
-        let args = CliArgs::try_parse_from([
-            "monad-indexer",
+        let args = parse_index_args([
             "--archive-sink",
             "aws sink-bucket",
             "set-start-block",
             "--block",
             "100",
-        ])
-        .expect("should parse set-start-block with global archive-sink");
+        ]);
 
         assert!(matches!(
             args.command,
@@ -365,15 +356,13 @@ mod tests {
 
     #[test]
     fn clap_parses_set_start_block_with_archive_sink_after_subcommand() {
-        let args = CliArgs::try_parse_from([
-            "monad-indexer",
+        let args = parse_index_args([
             "set-start-block",
             "--block",
             "100",
             "--archive-sink",
             "aws sink-bucket",
-        ])
-        .expect("should parse set-start-block with archive-sink after subcommand");
+        ]);
 
         assert!(matches!(
             args.command,
@@ -387,16 +376,14 @@ mod tests {
 
     #[test]
     fn clap_parses_set_start_block_with_async_backfill() {
-        let args = CliArgs::try_parse_from([
-            "monad-indexer",
+        let args = parse_index_args([
             "--archive-sink",
             "aws sink-bucket",
             "set-start-block",
             "--block",
             "200",
             "--async-backfill",
-        ])
-        .expect("should parse set-start-block with async-backfill");
+        ]);
 
         assert!(matches!(
             args.command,
@@ -409,8 +396,7 @@ mod tests {
 
     #[test]
     fn clap_parses_daemon_mode_with_all_flags() {
-        let args = CliArgs::try_parse_from([
-            "monad-indexer",
+        let args = parse_index_args([
             "--block-data-source",
             "aws source-bucket",
             "--archive-sink",
@@ -419,8 +405,7 @@ mod tests {
             "100",
             "--max-concurrent-blocks",
             "20",
-        ])
-        .expect("should parse daemon mode arguments");
+        ]);
 
         assert!(args.command.is_none());
         assert!(args.block_data_source.is_some());
@@ -431,9 +416,7 @@ mod tests {
 
     #[test]
     fn validate_set_start_block_requires_archive_sink() {
-        let args = CliArgs::try_parse_from(["monad-indexer", "set-start-block", "--block", "100"]);
-
-        let args = args.expect("clap should parse, validation happens later");
+        let args = parse_index_args(["set-start-block", "--block", "100"]);
         let command = args.command.as_ref().expect("command should be set");
         let err = args
             .validate_command(command)
@@ -443,8 +426,7 @@ mod tests {
 
     #[test]
     fn validate_migrate_capped_without_block_data_source() {
-        let args = CliArgs::try_parse_from([
-            "monad-indexer",
+        let args = parse_index_args([
             "migrate-capped",
             "--db-name",
             "indexer-db",
@@ -452,8 +434,7 @@ mod tests {
             "events",
             "--archive-sink",
             "aws sink-bucket",
-        ])
-        .expect("should parse migrate-capped without block-data-source");
+        ]);
 
         let command = args.command.as_ref().expect("command should be set");
         args.validate_command(command)
@@ -463,15 +444,13 @@ mod tests {
 
     #[test]
     fn validate_migrate_capped_requires_archive_sink() {
-        let args = CliArgs::try_parse_from([
-            "monad-indexer",
+        let args = parse_index_args([
             "migrate-capped",
             "--db-name",
             "indexer-db",
             "--coll-name",
             "events",
-        ])
-        .expect("clap should parse, validation happens later");
+        ]);
 
         let command = args.command.as_ref().expect("command should be set");
         let err = args

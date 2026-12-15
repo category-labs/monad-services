@@ -13,36 +13,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Subcommand};
 use monad_archive::cli::ArchiveArgs;
 
-#[derive(Debug, Parser)]
-#[command(
-    name = "monad-archive-checker",
-    about = "Archive consistency checker for validating blockchain data across multiple replicas",
-    long_about = "Archive consistency checker for validating blockchain data across multiple replicas.\n\n\
-EXAMPLES:\n\n\
-  # Start main checker with 3 replicas (runs continuously)\n\
-  monad-archive-checker --bucket checker-state --region us-east-1 checker \\\n\
-    --init-replicas 'aws archive-1 20,aws archive-2 20,aws archive-3 20'\n\n\
-  # Inspect specific faults\n\
-  monad-archive-checker --bucket checker-state inspector list-faults\n\
-  monad-archive-checker --bucket checker-state inspector inspect-block 12345 --format all\n\n\
-  # Fix faults by copying from good replicas (dry run first)\n\
-  monad-archive-checker --bucket checker-state fault-fixer\n\
-  monad-archive-checker --bucket checker-state fault-fixer --commit-changes --verify\n\n\
-  # Run standalone rechecker to fix false positives (runs once and exits)\n\
-  monad-archive-checker --bucket checker-state rechecker\n\n\
-  # Run rechecker in worker mode (runs periodically)\n\
-  monad-archive-checker --bucket checker-state rechecker --worker --recheck-freq-min 5\n\n\
-  # Advanced: Recheck specific block range with dry run\n\
-  monad-archive-checker --bucket checker-state rechecker \\\n\
-    --start-block 1000 --end-block 5000 --dry-run\n\n\
-  # Force recheck all chunks even without faults\n\
-  monad-archive-checker --bucket checker-state rechecker \\\n\
-    --start-block 0 --end-block 10000 --force-recheck --dry-run\n\n\
-"
-)]
+#[derive(Debug, Args)]
 pub struct Cli {
     #[command(subcommand)]
     pub mode: Mode,
@@ -77,7 +51,7 @@ pub enum Mode {
     Inspector(InspectorArgs),
 }
 
-#[derive(Parser, Debug)]
+#[derive(Args, Debug)]
 pub struct CheckerArgs {
     /// Comma-separated list of replicas to check
     /// Format: 'aws bucket1 [concurrency1] [region1],aws bucket2 [concurrency2] [region2],...'
@@ -104,7 +78,7 @@ pub struct CheckerArgs {
     pub concurrency: usize,
 }
 
-#[derive(Parser, Debug)]
+#[derive(Args, Debug)]
 pub struct Rechecker {
     /// How frequently to recheck faults in minutes (only used with --worker)
     #[arg(long, default_value_t = 5.)]
@@ -135,7 +109,7 @@ pub struct Rechecker {
     pub concurrency: usize,
 }
 
-#[derive(Parser, Debug)]
+#[derive(Args, Debug)]
 pub struct FaultFixerArgs {
     /// Commit changes to replicas
     /// Otherwise runs in dry-run mode
@@ -163,7 +137,7 @@ pub struct FaultFixerArgs {
     pub concurrency: usize,
 }
 
-#[derive(Parser, Debug)]
+#[derive(Args, Debug)]
 pub struct InspectorArgs {
     #[command(subcommand)]
     pub command: InspectorCommand,
@@ -224,12 +198,13 @@ pub enum InspectorOutputFormat {
 mod tests {
     use clap::Parser;
 
-    use super::*;
+    use crate::{MonadArchiveCli, MonadArchiveCliCommand};
 
     #[test]
     fn global_args_work_after_subcommand() {
-        let cli = Cli::try_parse_from([
-            "monad-archive-checker",
+        let cli = MonadArchiveCli::try_parse_from([
+            "monad-archive",
+            "check",
             "--bucket",
             "test-bucket",
             "checker",
@@ -245,6 +220,9 @@ mod tests {
             "4",
         ])
         .expect("should parse global args after subcommand");
+        let MonadArchiveCliCommand::Check(cli) = cli.command else {
+            panic!("expected check command");
+        };
 
         assert_eq!(cli.bucket, "test-bucket");
         assert_eq!(cli.region, Some("us-east-1".to_string()));
