@@ -5,15 +5,21 @@ CONTAINER_ENGINE=${CONTAINER_ENGINE:?CONTAINER_ENGINE must be set}
 PACKAGE_VERSION=${PACKAGE_VERSION:?PACKAGE_VERSION must be set}
 STRIP_SYMBOLS=${STRIP_SYMBOLS:?STRIP_SYMBOLS must be set}
 DEB_OUTPUT_DIR=${DEB_OUTPUT_DIR:?DEB_OUTPUT_DIR must be set}
+GIT_NETRC_FILE=${GIT_NETRC_FILE:-}
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root_dir"
 
 mkdir -p "$DEB_OUTPUT_DIR"
 
+if [ -n "$GIT_NETRC_FILE" ]; then
+  set -- "$@" --secret "id=monad-services-git-netrc,src=$GIT_NETRC_FILE"
+fi
+
 "$CONTAINER_ENGINE" build \
   --build-arg "PACKAGE_VERSION=$PACKAGE_VERSION" \
   --build-arg "STRIP_SYMBOLS=$STRIP_SYMBOLS" \
   --output "type=local,dest=$DEB_OUTPUT_DIR" \
+  "$@" \
   -f debian/Dockerfile \
   .
