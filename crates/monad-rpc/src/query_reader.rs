@@ -19,11 +19,18 @@ use monad_query_read::{
     BlockQueryRequest, BlockRangeLimit, QueryLimits, QueryLogsRequest, QueryPage, QueryReader,
     QueryReaderConfig, QueryTransactionsRequest, TraceQueryRequest, TransferQueryRequest,
 };
-use monad_query_schema::tables::QueryTables;
+use monad_query_schema::tables::{
+    payload::{
+        payload::{PayloadItem, PayloadKey},
+        PAYLOAD_TABLE,
+    },
+    QueryTables,
+};
 use monad_query_store::{
     blob::{
         fs::FsBlobStore,
         in_memory::InMemoryBlobStore,
+        partition::PartitionSchemaBlobTable,
         rocksdb::RocksDbBlobStore,
         s3::{S3BlobStore, S3BlobStoreConfig},
         BlobStoreBackend,
@@ -35,7 +42,10 @@ use monad_query_store::{
         MetaStoreBackend,
     },
 };
-use monad_query_types::{store::blob::table::CodecBlobTable, QueryResult};
+use monad_query_types::{
+    store::blob::table::{BlobTable as _, CodecBlobTable},
+    QueryResult,
+};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -89,10 +99,11 @@ pub enum ReaderBlobConfig {
 }
 
 type BlobTable = CodecBlobTable<BlobStoreBackend>;
+type PayloadTable = PartitionSchemaBlobTable<BlobTable, PayloadKey, PayloadItem>;
 type Tables =
-    QueryTables<BlobTable, MetaStoreBackend, MetaStoreBackend, BlobTable, MetaStoreBackend>;
+    QueryTables<BlobTable, MetaStoreBackend, MetaStoreBackend, PayloadTable, MetaStoreBackend>;
 type Reader =
-    QueryReader<BlobTable, MetaStoreBackend, MetaStoreBackend, BlobTable, MetaStoreBackend>;
+    QueryReader<BlobTable, MetaStoreBackend, MetaStoreBackend, PayloadTable, MetaStoreBackend>;
 
 #[derive(Clone)]
 pub struct ConfiguredQueryReader {
@@ -133,7 +144,7 @@ impl ConfiguredQueryReader {
             || blob.clone(),
             || metadata.clone(),
             || metadata.clone(),
-            || blob.clone(),
+            || PartitionSchemaBlobTable::new(CodecBlobTable::new(PAYLOAD_TABLE, blob.clone())),
             || metadata.clone(),
             || metadata.clone(),
         );

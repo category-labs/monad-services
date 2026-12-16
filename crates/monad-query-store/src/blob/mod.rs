@@ -27,6 +27,7 @@ use self::{fs::FsBlobStore, in_memory::InMemoryBlobStore};
 
 pub mod fs;
 pub mod in_memory;
+pub mod partition;
 #[cfg(feature = "rate-limit")]
 pub mod rate_limit;
 #[cfg(feature = "rocksdb")]
