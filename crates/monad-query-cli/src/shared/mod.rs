@@ -67,7 +67,7 @@ pub(crate) async fn open_tables(
             .map_err(|error| eyre::eyre!("open metadata store: {error}"))?,
         ),
         MonadQueryServiceMetadataStorageConfig::Scylla { config } => MetaStoreBackend::Scylla(
-            monad_query_store::meta::scylla::ScyllaMetaStore::new(config)
+            monad_query_store::meta::scylla::ScyllaMetaStore::new(config, !read_only)
                 .await
                 .map_err(|error| eyre::eyre!("open metadata store: {error}"))?,
         ),

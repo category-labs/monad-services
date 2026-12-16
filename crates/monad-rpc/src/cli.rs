@@ -291,6 +291,9 @@ pub struct Cli {
     #[arg(long)]
     pub mongo_failure_timeout_millis: Option<u64>,
 
+    #[arg(long)]
+    pub chain_data_config: Option<PathBuf>,
+
     /// Use mongo index to serve eth_getLogs
     #[arg(long)]
     pub use_eth_get_logs_index: bool,

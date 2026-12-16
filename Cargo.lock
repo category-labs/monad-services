@@ -5263,6 +5263,8 @@ dependencies = [
  "monad-node-config",
  "monad-pprof",
  "monad-query-read",
+ "monad-query-schema",
+ "monad-query-store",
  "monad-query-types",
  "monad-rpc-docs",
  "monad-tracing-timing",
