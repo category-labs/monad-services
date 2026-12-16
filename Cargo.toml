@@ -18,9 +18,9 @@ monad-eth-testutil     = { git = "https://github.com/category-labs/monad-bft", r
 monad-eth-txpool-ipc   = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-eth-txpool-types = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-eth-types        = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
-monad-ethcall          = { git = "https://github.com/category-labs/monad", rev = "bc7f666372c1066af3e1fae32ffb7af5ee5e6f1c" }
-monad-event-ring       = { git = "https://github.com/category-labs/monad", rev = "bc7f666372c1066af3e1fae32ffb7af5ee5e6f1c" }
-monad-exec-events      = { git = "https://github.com/category-labs/monad", rev = "bc7f666372c1066af3e1fae32ffb7af5ee5e6f1c" }
+monad-ethcall          = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+monad-event-ring       = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+monad-exec-events      = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
 monad-metrics          = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-node-config      = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-pprof            = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
@@ -126,5 +126,5 @@ panic = "abort"
 # them to the same monad commit so a single copy of monad-cxx (links =
 # "monad_execution") ends up in the graph alongside monad-ethcall et al.
 [patch."https://github.com/category-labs/monad-bft"]
-monad-cxx    = { git = "https://github.com/category-labs/monad", rev = "bc7f666372c1066af3e1fae32ffb7af5ee5e6f1c" }
-monad-triedb = { git = "https://github.com/category-labs/monad", rev = "bc7f666372c1066af3e1fae32ffb7af5ee5e6f1c" }
+monad-cxx    = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+monad-triedb = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
