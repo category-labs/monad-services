@@ -39,7 +39,7 @@ type Writer = QueryWriter<
     CodecBlobTable<BlobStoreBackend>,
     MetaStoreBackend,
     MetaStoreBackend,
-    CodecBlobTable<BlobStoreBackend>,
+    shared::PayloadTable,
     MetaStoreBackend,
 >;
 
@@ -190,33 +190,34 @@ async fn read_finalized_block(
     block_number: u64,
 ) -> Result<EvmBlock> {
     debug!(block_number, "reading block");
-    let data = reader
-        .get_block_data_with_offsets(block_number)
-        .await
-        .wrap_err_with(|| format!("read block {block_number} data"))?;
-    let mut block_for_size = data.block.clone().map_transactions(|tx| tx.tx);
+    let (block, raw_traces, receipts) = futures::try_join!(
+        reader.get_block_by_number(block_number),
+        reader.get_block_traces(block_number),
+        reader.get_block_receipts(block_number),
+    )
+    .wrap_err_with(|| format!("read block {block_number} data"))?;
+    let mut block_for_size = block.clone().map_transactions(|tx| tx.tx);
     block_for_size.body.withdrawals = None;
     let block_size = alloy_rlp::Encodable::length(&block_for_size) as u64;
-    let traces = monad_archive::model::block_data_archive::decode_traces(&data.traces)
+    let traces = monad_archive::model::block_data_archive::decode_traces(&raw_traces)
         .wrap_err("decode block traces")?;
 
     ensure!(
-        data.block.body.transactions.len() == data.receipts.len(),
+        block.body.transactions.len() == receipts.len(),
         "block transaction and receipt counts differ"
     );
     ensure!(
-        traces.len() == data.block.body.transactions.len(),
+        traces.len() == block.body.transactions.len(),
         "block transaction and trace counts differ"
     );
 
     let mut previous_cumulative_gas_used = 0u64;
     let mut next_log_index = 0u32;
-    let txs = data
-        .block
+    let txs = block
         .body
         .transactions
         .into_iter()
-        .zip(data.receipts)
+        .zip(receipts)
         .zip(traces)
         .enumerate()
         .map(|(transaction_index, ((tx, receipt), trace_groups))| {
@@ -296,11 +297,11 @@ async fn read_finalized_block(
                 .into_boxed_slice();
 
             let effective_gas_price = U256::from(
-                tx.tx.effective_gas_price(data.block.header.base_fee_per_gas),
+                tx.tx.effective_gas_price(block.header.base_fee_per_gas),
             );
             Ok(EvmTx {
                 envelope: StoredTxQueryItem {
-                    block_timestamp: data.block.header.timestamp,
+                    block_timestamp: block.header.timestamp,
                     transaction_hash: *tx.tx.tx_hash(),
                     sender: tx.sender,
                     nonce: tx.tx.nonce(),
@@ -338,7 +339,7 @@ async fn read_finalized_block(
                             .checked_add(1)
                             .ok_or_else(|| eyre::eyre!("log index exceeds u32"))?;
                         Ok(StoredLogQueryItem {
-                            block_timestamp: data.block.header.timestamp,
+                            block_timestamp: block.header.timestamp,
                             transaction_hash: *tx.tx.tx_hash(),
                             transaction_index,
                             log_index,
@@ -357,7 +358,7 @@ async fn read_finalized_block(
 
     let block = EvmBlock {
         header: StoredBlockQueryItem {
-            header: data.block.header,
+            header: block.header,
             size: block_size,
             total_difficulty: U256::ZERO,
         },

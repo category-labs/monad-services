@@ -12,15 +12,16 @@ monad-query-write     = { path = "./crates/monad-query-write" }
 monad-rpc-docs        = { path = "./crates/monad-rpc/monad-rpc-docs" }
 monad-rpc-docs-derive = { path = "./crates/monad-rpc/monad-rpc-docs/monad-rpc-docs-derive" }
 
+monad-ethcall          = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+monad-event-ring       = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+monad-exec-events      = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+
 monad-chain-config     = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-compress         = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-eth-testutil     = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-eth-txpool-ipc   = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-eth-txpool-types = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-eth-types        = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
-monad-ethcall          = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
-monad-event-ring       = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
-monad-exec-events      = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
 monad-metrics          = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-node-config      = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-pprof            = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
@@ -122,9 +123,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 
-# monad-bft pulls these from its `monad-execution` submodule by path; redirect
-# them to the same monad commit so a single copy of monad-cxx (links =
-# "monad_execution") ends up in the graph alongside monad-ethcall et al.
 [patch."https://github.com/category-labs/monad-bft"]
 monad-cxx    = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
 monad-triedb = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }

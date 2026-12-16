@@ -15,7 +15,7 @@
 
 use monad_query_types::{
     store::{
-        blob::{partition::PartitionSchemaBlobTable, table::BlobTable, BlobTableId},
+        blob::{partition::PartitionedBlobTable, BlobTableId},
         meta::{table::MetaTable, MetaStore},
     },
     QueryResult,
@@ -30,25 +30,25 @@ pub mod location;
 #[allow(clippy::module_inception)]
 pub mod payload;
 
+pub const PAYLOAD_TABLE: BlobTableId = BlobTableId::new("payload");
+
 pub struct PayloadTables<M, B>
 where
     M: MetaStore,
-    B: BlobTable,
+    B: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
-    pub payload: PartitionSchemaBlobTable<B, PayloadKey, PayloadItem>,
+    pub payload: B,
     pub payload_location: MetaTable<M, PayloadLocationSchema>,
 }
 
 impl<M, B> PayloadTables<M, B>
 where
     M: MetaStore,
-    B: BlobTable,
+    B: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
-    const PAYLOAD_TABLE: BlobTableId = BlobTableId::new("payload");
-
-    pub fn new(payload_config: impl Fn() -> B::Config, location_config: impl Fn() -> M) -> Self {
+    pub fn new(payload: impl Fn() -> B, location_config: impl Fn() -> M) -> Self {
         Self {
-            payload: PartitionSchemaBlobTable::new(B::new(Self::PAYLOAD_TABLE, payload_config())),
+            payload: payload(),
             payload_location: MetaTable::new(location_config()),
         }
     }

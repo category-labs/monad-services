@@ -18,14 +18,15 @@ use std::collections::HashMap;
 use bytes::Bytes;
 use monad_query_schema::{
     family::Family,
-    tables::payload::{location::PayloadLocationKey, payload::PayloadKey, PayloadTables},
+    tables::payload::{
+        location::PayloadLocationKey,
+        payload::{PayloadItem, PayloadKey},
+        PayloadTables,
+    },
 };
 use monad_query_types::{
     store::{
-        blob::{
-            partition::{PartitionItemBoundaries, PartitionedBlobTable},
-            table::BlobTable,
-        },
+        blob::partition::{PartitionItemBoundaries, PartitionedBlobTable},
         meta::MetaStore,
     },
     PrimaryId, QueryError,
@@ -34,7 +35,7 @@ use monad_query_types::{
 pub(crate) struct PayloadReader<'a, PM, PB>
 where
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
     indexed_start: u64,
     tables: &'a PayloadTables<PM, PB>,
@@ -43,7 +44,7 @@ where
 impl<'a, PM, PB> PayloadReader<'a, PM, PB>
 where
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
     pub(crate) fn new(indexed_start: u64, tables: &'a PayloadTables<PM, PB>) -> Self {
         Self {

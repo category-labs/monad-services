@@ -21,13 +21,19 @@ use monad_query_schema::{
     tables::{
         bitmap::BitmapTables,
         metadata::{block_hash::MetadataBlockHashKey, MetadataTables},
-        payload::PayloadTables,
+        payload::{
+            payload::{PayloadItem, PayloadKey},
+            PayloadTables,
+        },
         state::index::{StateIndex, StateIndexKey},
         QueryTables,
     },
 };
 use monad_query_types::{
-    store::{blob::table::BlobTable, meta::MetaStore},
+    store::{
+        blob::{partition::PartitionedBlobTable, table::BlobTable},
+        meta::MetaStore,
+    },
     PrimaryId, QueryError, QueryResult,
 };
 
@@ -43,7 +49,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
     SM: MetaStore,
 {
     tables: QueryTables<BM, MM, PM, PB, SM>,
@@ -59,7 +65,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
     SM: MetaStore,
 {
     pub async fn open(tables: QueryTables<BM, MM, PM, PB, SM>) -> QueryResult<Self> {
@@ -139,45 +145,42 @@ where
         let flush_started = Instant::now();
         let block_count = batch.blocks.len();
 
-        let started = Instant::now();
-        let result = metadata::flush(block_hash, family, family_block_index, &batch).await;
-        tracing::info!(
-            stage = "metadata",
-            blocks = block_count,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            success = result.is_ok(),
-            "indexer flush stage complete"
-        );
-        result?;
+        let metadata = metadata::flush(block_hash, family, family_block_index, &batch);
+        let payload = payload::flush(payload, payload_location, &self.state, &batch);
+        let bitmap = bitmap_index::flush(index, stats, &batch);
 
-        let started = Instant::now();
-        let result = payload::flush(payload, payload_location, &self.state, &batch).await;
-        tracing::info!(
-            stage = "payload",
-            blocks = block_count,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            success = result.is_ok(),
-            "indexer flush stage complete"
-        );
-        result?;
+        let timed_flush =
+            async |stage, flush: futures::future::LocalBoxFuture<'_, QueryResult<()>>| {
+                let started = Instant::now();
+                let result = flush.await;
+                tracing::info!(
+                    stage,
+                    blocks = block_count,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    success = result.is_ok(),
+                    "indexer flush stage complete"
+                );
+                result
+            };
 
-        let started = Instant::now();
-        let result = bitmap_index::flush(index, stats, &batch).await;
-        tracing::info!(
-            stage = "bitmap",
-            blocks = block_count,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            success = result.is_ok(),
-            "indexer flush stage complete"
+        let (metadata, payload, bitmap) = futures::join!(
+            timed_flush("metadata", metadata),
+            timed_flush("payload", payload),
+            timed_flush("bitmap", bitmap),
         );
-        result?;
+
+        let () = metadata?;
+        let () = payload?;
+        let () = bitmap?;
 
         self.tables
             .state
             .index
             .put(&StateIndexKey, &batch.state)
             .await?;
+
         let FlushBatch { blocks, state } = batch;
+
         self.last_block_hash = blocks.last().map(|assigned| assigned.block.block_hash());
         self.state = state;
         self.pending.clear();
@@ -187,6 +190,7 @@ where
             elapsed_ms = flush_started.elapsed().as_millis() as u64,
             "indexer flush complete"
         );
+
         Ok(())
     }
 

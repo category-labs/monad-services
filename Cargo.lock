@@ -5182,6 +5182,7 @@ dependencies = [
  "governor",
  "libsqlite3-sys",
  "monad-query-types",
+ "rayon",
  "rocksdb",
  "scylla",
  "serde",

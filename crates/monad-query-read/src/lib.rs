@@ -28,12 +28,16 @@ use monad_query_schema::{
             block_hash::{MetadataBlockHashKey, MetadataBlockHashValue},
             family::MetadataFamilyKey,
         },
+        payload::payload::{PayloadItem, PayloadKey},
         QueryTables,
     },
 };
 pub use monad_query_types::QueryResult;
 use monad_query_types::{
-    store::{blob::table::BlobTable, meta::MetaStore},
+    store::{
+        blob::{partition::PartitionedBlobTable, table::BlobTable},
+        meta::MetaStore,
+    },
     QueryError,
 };
 use serde::Serialize;
@@ -162,7 +166,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
     SM: MetaStore,
 {
     config: QueryReaderConfig,
@@ -174,7 +178,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
     SM: MetaStore,
 {
     pub fn new(config: QueryReaderConfig, tables: QueryTables<BM, MM, PM, PB, SM>) -> Self {

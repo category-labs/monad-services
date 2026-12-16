@@ -31,13 +31,14 @@ use monad_query_schema::{
             family_block_index::MetadataFamilyBlockIndexKey,
             MetadataTables,
         },
+        payload::payload::{PayloadItem, PayloadKey},
         state::index::StateIndexKey,
         QueryTables,
     },
 };
 use monad_query_types::{
     store::{
-        blob::table::BlobTable,
+        blob::{partition::PartitionedBlobTable, table::BlobTable},
         meta::{MetaScanOrder, MetaStore},
     },
     QueryError, QueryResult,
@@ -70,7 +71,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
     window_executor: QueryWindowExecutor<'a, BM, MM, PM, PB>,
     indexed_start: u64,
@@ -88,7 +89,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
     pub(crate) async fn new<SM: MetaStore>(
         config: &'a QueryReaderConfig,
@@ -411,7 +412,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
     bitmap: &'a BitmapTables<BM, MM>,
     metadata: &'a MetadataTables<MM>,
@@ -424,7 +425,7 @@ where
     BM: BlobTable,
     MM: MetaStore,
     PM: MetaStore,
-    PB: BlobTable,
+    PB: PartitionedBlobTable<Key = PayloadKey, Item = PayloadItem>,
 {
     async fn primary_id_range(
         &self,
