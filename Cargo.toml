@@ -4,6 +4,7 @@ members = ["crates/*"]
 
 [workspace.dependencies]
 monad-archive         = { path = "./crates/monad-archive" }
+monad-query-read      = { path = "./crates/monad-query-read" }
 monad-query-schema    = { path = "./crates/monad-query-schema" }
 monad-query-store     = { path = "./crates/monad-query-store" }
 monad-query-types     = { path = "./crates/monad-query-types" }
