@@ -64,30 +64,38 @@ pub struct ScyllaMetaStore {
     keyspace: String,
     definitions: Arc<RwLock<HashMap<MetaTableId, MetaTableDef>>>,
     max_concurrent_writes: usize,
+    create_missing_tables: bool,
 }
 
 impl ScyllaMetaStore {
-    pub async fn new(config: ScyllaMetaStoreConfig) -> QueryResult<Self> {
+    pub async fn new(
+        config: ScyllaMetaStoreConfig,
+        create_missing_tables: bool,
+    ) -> QueryResult<Self> {
         let ScyllaMetaStoreConfig {
             nodes,
             keyspace,
             max_concurrent_writes,
         } = config;
+
         if nodes.is_empty() {
             return Err(QueryError::InvalidRequest(
                 "Scylla metadata store needs a node",
             ));
         }
+
         let session = SessionBuilder::new()
             .known_nodes(nodes.iter())
             .use_keyspace(keyspace.clone(), true)
             .build()
             .await
             .map_err(error("connect"))?;
+
         Ok(Self::new_with_session(
             session,
             keyspace,
             max_concurrent_writes,
+            create_missing_tables,
         ))
     }
 
@@ -95,12 +103,14 @@ impl ScyllaMetaStore {
         session: Session,
         keyspace: impl Into<String>,
         max_concurrent_writes: usize,
+        create_missing_tables: bool,
     ) -> Self {
         Self {
             session: Arc::new(session),
             keyspace: keyspace.into(),
             definitions: Arc::default(),
             max_concurrent_writes: max_concurrent_writes.max(1),
+            create_missing_tables,
         }
     }
 
@@ -317,10 +327,8 @@ impl ScyllaMetaStore {
             )),
         }
     }
-}
 
-impl MetaStore for ScyllaMetaStore {
-    async fn init(&self, table: MetaTableId, definition: MetaTableDef) -> QueryResult<()> {
+    async fn create_table(&self, table: MetaTableId, definition: MetaTableDef) -> QueryResult<()> {
         if definition.partition_key.is_empty() {
             return Err(QueryError::InvalidRequest(
                 "metadata table needs a partition key",
@@ -381,6 +389,15 @@ impl MetaStore for ScyllaMetaStore {
             .query_unpaged(sql, ())
             .await
             .map_err(error("create table"))?;
+        Ok(())
+    }
+}
+
+impl MetaStore for ScyllaMetaStore {
+    async fn init(&self, table: MetaTableId, definition: MetaTableDef) -> QueryResult<()> {
+        if self.create_missing_tables {
+            self.create_table(table, definition).await?;
+        }
 
         let result = self
             .session
@@ -402,6 +419,12 @@ impl MetaStore for ScyllaMetaStore {
                 Ok((name, (kind, position, typ)))
             })
             .collect::<QueryResult<HashMap<_, _>>>()?;
+        if actual.is_empty() {
+            return Err(QueryError::Backend(format!(
+                "missing Scylla table {}",
+                Self::qualified_table(&self.keyspace, table)
+            )));
+        }
         if !Self::schema_matches(definition, &actual) {
             return Err(QueryError::Backend(format!(
                 "scylla schema mismatch for table `{}`",

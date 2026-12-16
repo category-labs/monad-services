@@ -37,6 +37,7 @@ use monad_rpc::{
         rpc_handler,
     },
     middleware::{DecompressionGuard, Metrics, TimingMiddleware},
+    query_reader::{ConfiguredQueryReader, ReaderOpenConfig},
     txpool::EthTxPoolBridge,
     websocket, MONAD_RPC_VERSION,
 };
@@ -349,6 +350,24 @@ async fn main() -> std::io::Result<()> {
         None
     };
 
+    let chain_data_reader = match args.chain_data_config.as_ref() {
+        Some(path) => {
+            let contents = tokio::fs::read_to_string(path).await?;
+            let config: ReaderOpenConfig = toml::from_str(&contents).map_err(|error| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("parse chain-data config {}: {error}", path.display()),
+                )
+            })?;
+            let reader = ConfiguredQueryReader::open(config)
+                .await
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            info!(path = %path.display(), "chain-data query reader initialized");
+            Some(Arc::new(reader))
+        }
+        None => None,
+    };
+
     let data_provider =
         triedb_env.map(|t| DataProvider::new(block_buffer_view, Arc::new(t), archive_reader));
 
@@ -364,6 +383,7 @@ async fn main() -> std::io::Result<()> {
         eth_call_handler,
         args.domain_chain_id.unwrap_or(node_config.chain_id),
         data_provider,
+        chain_data_reader,
         event_server_client.clone(),
         args.batch_request_limit,
         args.batch_concurrent_limit,
