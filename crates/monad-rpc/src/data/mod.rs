@@ -555,8 +555,6 @@ where
         dry_run_get_logs_index: bool,
         max_finalized_block_cache_len: u64,
     ) -> JsonRpcResult<Vec<MonadLog>> {
-        let latest_block_number = self.get_latest_block_number();
-
         let (from_block, to_block) = match filter.block_option {
             FilterBlockOption::Range {
                 from_block,
@@ -566,14 +564,13 @@ where
                 let to_block_tag = to_block.map(Into::into).unwrap_or_default();
 
                 let from_block = get_block_key_from_tag(&self.triedb_env, from_block_tag)
-                    .ok_or_else(JsonRpcError::block_not_found)?
+                    .ok_or(FilterError::InvalidBlockRange)?
                     .seq_num()
                     .0;
                 let to_block = get_block_key_from_tag(&self.triedb_env, to_block_tag)
-                    .map(|key| key.seq_num().0)
-                    // to_block should be floored to latest_block
-                    .unwrap_or(latest_block_number)
-                    .min(latest_block_number);
+                    .ok_or(FilterError::InvalidBlockRange)?
+                    .seq_num()
+                    .0;
 
                 (from_block, to_block)
             }
@@ -622,7 +619,12 @@ where
             }
         };
 
-        if from_block > to_block {
+        let latest_block_number = self.get_latest_block_number();
+
+        if from_block > to_block
+            || from_block > latest_block_number
+            || to_block > latest_block_number
+        {
             return Err(FilterError::InvalidBlockRange.into());
         }
 
@@ -1612,6 +1614,7 @@ mod tests {
 
     use alloy_consensus::{Block as ConsensusBlock, BlockBody, Header, TxEnvelope};
     use alloy_eips::BlockNumberOrTag;
+    use alloy_primitives::{Address, Bloom};
     use alloy_rlp::Encodable;
     use alloy_rpc_types::{Filter, FilterBlockOption};
     use monad_archive::{
@@ -1621,10 +1624,14 @@ mod tests {
     };
     use monad_eth_types::TxEnvelopeWithSender;
     use monad_triedb_utils::mock_triedb::MockTriedb;
+    use monad_types::SeqNum;
 
     use crate::{
         data::{calculate_block_size, DataProvider},
-        types::eth_json::{BlockTagOrHash, BlockTags, FixedData, Quantity},
+        types::{
+            eth_json::{BlockTagOrHash, BlockTags, FixedData, Quantity},
+            jsonrpc::ErrorCode,
+        },
     };
 
     #[test]
@@ -1813,5 +1820,118 @@ mod tests {
             .await
             .unwrap();
         assert!(!logs.is_empty());
+
+        let future_filter = Filter::new()
+            .from_block(10)
+            .to_block(1001)
+            .address(Address::ZERO);
+        let err = data_provider
+            .get_logs(future_filter, u32::MAX, 10_000, true, false, 0)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidParams.code());
+    }
+
+    #[tokio::test]
+    async fn test_get_logs_block_range_validation() {
+        let mut triedb = MockTriedb::default();
+        triedb.set_latest_block(3);
+        for block_num in 0..=3 {
+            let receipt = mock_rx(32, 21_000);
+            let mut bloom = Bloom::ZERO;
+            for log in receipt.receipt.logs() {
+                bloom.accrue_log(log);
+            }
+            let block = ConsensusBlock {
+                header: Header {
+                    number: block_num,
+                    logs_bloom: bloom,
+                    ..Default::default()
+                },
+                body: BlockBody {
+                    transactions: vec![mock_tx(block_num).tx],
+                    ommers: vec![],
+                    withdrawals: None,
+                },
+            };
+            triedb.set_finalized_block(SeqNum(block_num), block);
+            triedb.set_receipts(SeqNum(block_num), vec![receipt]);
+        }
+
+        let data_provider = DataProvider::new(None, Arc::new(triedb), None);
+
+        for (json, expected_blocks) in [
+            (r#"{"fromBlock":"0x1","toBlock":"0x3"}"#, vec![1, 2, 3]),
+            (r#"{"fromBlock":"0x3","toBlock":"0x3"}"#, vec![3]),
+            (
+                r#"{"fromBlock":"earliest","toBlock":"latest"}"#,
+                vec![0, 1, 2, 3],
+            ),
+            (r#"{"fromBlock":"finalized","toBlock":"safe"}"#, vec![3]),
+            (r#"{"fromBlock":"pending","toBlock":"pending"}"#, vec![3]),
+            (r#"{}"#, vec![3]),
+        ] {
+            let filter = serde_json::from_str::<Filter>(json)
+                .unwrap()
+                .address(Address::ZERO);
+            let logs = data_provider
+                .get_logs(filter, u32::MAX, 1000, false, false, 10)
+                .await
+                .unwrap();
+            let blocks: Vec<u64> = logs.iter().filter_map(|l| l.0.block_number).collect();
+            assert_eq!(blocks, expected_blocks, "filter={json}");
+        }
+
+        for json in [
+            r#"{"fromBlock":"0x1","toBlock":"0x4"}"#,
+            r#"{"fromBlock":"0x1","toBlock":"0x67"}"#,
+            r#"{"fromBlock":"0x4","toBlock":"0x4"}"#,
+            r#"{"fromBlock":"0x4","toBlock":"latest"}"#,
+            r#"{"fromBlock":"latest","toBlock":"0x4"}"#,
+            r#"{"toBlock":"0x4"}"#,
+            r#"{"fromBlock":"0x1","toBlock":"0xffffffffffffffff"}"#,
+            r#"{"fromBlock":"0x3","toBlock":"0x2"}"#,
+        ] {
+            let filter = serde_json::from_str::<Filter>(json)
+                .unwrap()
+                .address(Address::ZERO);
+            let err = data_provider
+                .get_logs(filter, u32::MAX, 1000, false, false, 10)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidParams.code(), "filter={json}");
+        }
+
+        // Range validation runs before lookup: an empty triedb fails with -32603 on a valid range,
+        // but immediately returns -32602 for a future range.
+        let mut empty_triedb = MockTriedb::default();
+        empty_triedb.set_latest_block(3);
+        let empty_provider = DataProvider::new(None, Arc::new(empty_triedb), None);
+
+        let valid_err = empty_provider
+            .get_logs(
+                Filter::new().from_block(1).to_block(3),
+                u32::MAX,
+                1000,
+                false,
+                false,
+                10,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(valid_err.code, ErrorCode::InternalError.code());
+
+        let future_err = empty_provider
+            .get_logs(
+                Filter::new().from_block(1).to_block(4),
+                u32::MAX,
+                1000,
+                false,
+                false,
+                10,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(future_err.code, ErrorCode::InvalidParams.code());
     }
 }
