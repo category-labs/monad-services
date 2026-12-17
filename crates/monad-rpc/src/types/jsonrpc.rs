@@ -29,7 +29,8 @@ pub struct Request<'p> {
     pub method: String,
     #[serde(borrow)]
     pub params: RequestParams<'p>,
-    pub id: RequestId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<RequestId>,
 }
 
 impl<'p> Request<'p> {
@@ -41,8 +42,8 @@ impl<'p> Request<'p> {
             pub method: String,
             #[serde(borrow, default)]
             pub params: RequestParams<'p>,
-            #[serde(borrow)]
-            pub id: &'p RawValue,
+            #[serde(borrow, default, deserialize_with = "deserialize_present_id")]
+            pub id: Option<&'p RawValue>,
         }
 
         let RequestRaw {
@@ -52,12 +53,21 @@ impl<'p> Request<'p> {
             id,
         } = serde_json::from_str(raw_value.get())?;
 
+        let Some(id) = id else {
+            return Ok(Self {
+                jsonrpc,
+                method,
+                params,
+                id: None,
+            });
+        };
+
         if let Ok(number) = serde_json::from_str(id.get()) {
             return Ok(Self {
                 jsonrpc,
                 method,
                 params,
-                id: RequestId::Number(number),
+                id: Some(RequestId::Number(number)),
             });
         }
 
@@ -66,7 +76,7 @@ impl<'p> Request<'p> {
                 jsonrpc,
                 method,
                 params,
-                id: RequestId::String(string),
+                id: Some(RequestId::String(string)),
             });
         }
 
@@ -75,7 +85,7 @@ impl<'p> Request<'p> {
                 jsonrpc,
                 method,
                 params,
-                id: RequestId::Null,
+                id: Some(RequestId::Null),
             });
         }
 
@@ -83,6 +93,13 @@ impl<'p> Request<'p> {
             "id must be an integer, string, or null",
         ))
     }
+}
+
+fn deserialize_present_id<'de, D>(deserializer: D) -> Result<Option<&'de RawValue>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    <&'de RawValue>::deserialize(deserializer).map(Some)
 }
 
 fn deserialize_jsonrpc<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -158,7 +175,7 @@ impl<'p> Request<'p> {
             jsonrpc: JSONRPC_VERSION.into(),
             method,
             params: RequestParams::new(params),
-            id: RequestId::Number(id),
+            id: Some(RequestId::Number(id)),
         }
     }
 }
@@ -633,7 +650,7 @@ mod test {
                 assert_eq!(jsonrpc, "2.0");
                 assert_eq!(method, "foobar");
                 assert_eq!(params.get(), "[42, 43]");
-                assert_eq!(id, expected_request_id);
+                assert_eq!(id, Some(expected_request_id.clone()));
             }
         }
     }
@@ -662,27 +679,32 @@ mod test {
             assert_eq!(jsonrpc, "2.0");
             assert_eq!(method, "foobar");
             assert_eq!(params.get(), "");
-            assert_eq!(id, RequestId::Number(1));
+            assert_eq!(id, Some(RequestId::Number(1)));
         }
     }
 
     #[test]
     fn test_request_without_id() {
-        let s = r#"
-                {
-                    "jsonrpc": "2.0",
-                    "method": "foobar",
-                    "params": [42, 43]
-                }
-                "#;
+        let s = r#"{"jsonrpc":"2.0","method":"foobar","params":[42,43]}"#;
+        let req = Request::from_raw_value(serde_json::from_str(s).unwrap()).unwrap();
+        assert_eq!(req.id, None);
+        assert!(serde_json::to_value(&req).unwrap().get("id").is_none());
 
+        let null_id = r#"{"jsonrpc":"2.0","method":"foobar","params":[42,43],"id":null}"#;
+        let req = Request::from_raw_value(serde_json::from_str(null_id).unwrap()).unwrap();
+        assert_eq!(req.id, Some(RequestId::Null));
         assert_eq!(
-            Request::from_raw_value(serde_json::from_str(s).unwrap())
-                .err()
-                .unwrap()
-                .to_string(),
-            "missing field `id` at line 5 column 17"
+            serde_json::to_value(&req).unwrap().get("id"),
+            Some(&serde_json::Value::Null)
         );
+
+        for malformed in [
+            r#"{"jsonrpc":"2.0"}"#,
+            r#"{"jsonrpc":"1.0","method":"foobar"}"#,
+            r#"{"method":"foobar"}"#,
+        ] {
+            assert!(Request::from_raw_value(serde_json::from_str(malformed).unwrap()).is_err());
+        }
     }
 
     #[test]

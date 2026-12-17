@@ -272,3 +272,91 @@ async fn test_monad_eth_call() {
     let resp: Response = actix_test::call_and_read_body_json(&app, req).await;
     assert!(resp.result.is_none());
 }
+
+#[actix_web::test]
+async fn test_rpc_notifications() {
+    let app = init_server().await;
+    let post = async |payload: String| {
+        let req = test::TestRequest::post()
+            .uri("/")
+            .insert_header(("Content-Type", "application/json"))
+            .set_payload(payload)
+            .to_request();
+        let resp = app.call(req).await.unwrap();
+        let status = resp.status();
+        let body = to_bytes(resp.into_body())
+            .await
+            .unwrap_or_else(|_| panic!("body to_bytes failed"));
+        (status, body)
+    };
+
+    // Single notifications (succeeding, failing, unknown, omitted params) return empty body
+    for payload in [
+        r#"{"jsonrpc":"2.0","method":"eth_chainId","params":[]}"#,
+        r#"{"jsonrpc":"2.0","method":"eth_chainId"}"#,
+        r#"{"jsonrpc":"2.0","method":"eth_blockNumber","params":[]}"#,
+        r#"{"jsonrpc":"2.0","method":"unknown","params":[]}"#,
+    ] {
+        let (status, body) = post(payload.into()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    // Explicit null ID still returns a JSON-RPC response
+    let (status, body) =
+        post(r#"{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":null}"#.into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"jsonrpc": "2.0", "result": "0x539", "id": null})
+    );
+
+    // Malformed requests and invalid IDs still return -32600
+    for payload in [
+        r#"{"jsonrpc":"2.0"}"#,
+        r#"{"jsonrpc":"1.0","method":"eth_chainId","params":[]}"#,
+        r#"{"jsonrpc":"2.0","method":"eth_chainId","id":1.0}"#,
+        r#"{"jsonrpc":"2.0","method":"eth_chainId","id":true}"#,
+    ] {
+        let (status, body) = post(payload.into()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"jsonrpc": "2.0", "error": {"code": -32600, "message": "Invalid request"}, "id": null})
+        );
+    }
+
+    // All-notification batch returns empty body
+    let (status, body) = post(
+        json!([
+            {"jsonrpc": "2.0", "method": "eth_chainId", "params": []},
+            {"jsonrpc": "2.0", "method": "eth_blockNumber", "params": []}
+        ])
+        .to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(body.is_empty());
+
+    // Mixed batch replies only to calls and malformed entries
+    let (status, body) = post(
+        json!([
+            {"jsonrpc": "2.0", "method": "eth_chainId", "params": []},
+            {"jsonrpc": "2.0", "method": "eth_chainId", "params": [], "id": 1},
+            {"jsonrpc": "2.0", "method": "eth_blockNumber", "params": []},
+            {"jsonrpc": "2.0", "method": "eth_chainId", "params": [], "id": null},
+            {"jsonrpc": "2.0"}
+        ])
+        .to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!([
+            {"jsonrpc": "2.0", "result": "0x539", "id": 1},
+            {"jsonrpc": "2.0", "result": "0x539", "id": null},
+            {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Invalid request"}, "id": null}
+        ])
+    );
+}

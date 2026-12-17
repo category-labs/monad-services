@@ -412,11 +412,14 @@ async fn handle_request(
     match request.method.as_str() {
         "eth_subscribe" => {
             let Ok(req) = serde_json::from_str::<EthSubscribeRequest>(request.params.get()) else {
+                let Some(id) = request.id else {
+                    return Ok(());
+                };
                 if let Err(err) = ctx
                     .text(to_response(&crate::types::jsonrpc::Response::new(
                         None,
                         Some(JsonRpcError::invalid_params()),
-                        request.id,
+                        id,
                     )))
                     .await
                 {
@@ -437,11 +440,14 @@ async fn handle_request(
                 Params::None => None,
                 Params::Logs(filter) => Some(*filter),
                 Params::Bool(_) | Params::TransactionReceipts(_) => {
+                    let Some(id) = request.id else {
+                        return Ok(());
+                    };
                     if let Err(err) = ctx
                         .text(to_response(&crate::types::jsonrpc::Response::new(
                             None,
                             Some(JsonRpcError::invalid_params()),
-                            request.id,
+                            id,
                         )))
                         .await
                     {
@@ -467,6 +473,9 @@ async fn handle_request(
                 .sum::<u16>();
 
             if (subscription_count + 1) > subscription_limit {
+                let Some(id) = request.id else {
+                    return Ok(());
+                };
                 if let Err(err) = ctx
                     .text(to_response(&crate::types::jsonrpc::Response::new(
                         None,
@@ -474,7 +483,7 @@ async fn handle_request(
                             ErrorCode::ServerError,
                             "WebSocket subscription limit reached".to_string(),
                         )),
-                        request.id,
+                        id,
                     )))
                     .await
                 {
@@ -495,9 +504,21 @@ async fn handle_request(
             let random_bytes: [u8; 16] = rng.gen();
             let id = SubscriptionId(FixedData(random_bytes));
 
+            subscriptions
+                .entry(req.kind)
+                .or_default()
+                .push((id, filter));
+
+            if let Some(metrics) = &app_state.metrics {
+                metrics.record_websocket_topic(1);
+            }
+
+            let Some(req_id) = request.id else {
+                return Ok(());
+            };
             if let Err(err) = ctx
                 .text(to_response(&crate::types::jsonrpc::Response::from_result(
-                    request.id,
+                    req_id,
                     serialize_result(id),
                 )))
                 .await
@@ -511,24 +532,18 @@ async fn handle_request(
                     description: None,
                 });
             }
-
-            subscriptions
-                .entry(req.kind)
-                .or_default()
-                .push((id, filter));
-
-            if let Some(metrics) = &app_state.metrics {
-                metrics.record_websocket_topic(1);
-            }
         }
         "eth_unsubscribe" => {
             let Ok(req) = serde_json::from_str::<EthUnsubscribeRequest>(request.params.get())
             else {
+                let Some(id) = request.id else {
+                    return Ok(());
+                };
                 if let Err(err) = ctx
                     .text(to_response(&crate::types::jsonrpc::Response::new(
                         None,
                         Some(JsonRpcError::invalid_params()),
-                        request.id,
+                        id,
                     )))
                     .await
                 {
@@ -563,9 +578,12 @@ async fn handle_request(
                 }
             }
 
+            let Some(id) = request.id else {
+                return Ok(());
+            };
             if let Err(err) = ctx
                 .text(to_response(&crate::types::jsonrpc::Response::from_result(
-                    request.id,
+                    id,
                     serialize_result(exists),
                 )))
                 .await
@@ -583,7 +601,11 @@ async fn handle_request(
         method => {
             let result =
                 rpc_select(app_state, method, request.params, TimingRequestId::random()).await;
-            let response = Response::from_result(request.id.clone(), result);
+            let Some(id) = request.id else {
+                debug!(%method, ?result, "ws rpc_notification");
+                return Ok(());
+            };
+            let response = Response::from_result(id.clone(), result);
             let result =
                 match serialize_with_size_limit(&response, app_state.max_response_size as usize) {
                     Ok(raw) => ctx.text(raw.get()).await,
@@ -592,7 +614,7 @@ async fn handle_request(
                             "ws handle_request failed to serialize rpc response, error: {:?}",
                             err
                         );
-                        ctx.text(to_response(&Response::new(None, Some(err), request.id)))
+                        ctx.text(to_response(&Response::new(None, Some(err), id)))
                             .await
                     }
                 };

@@ -150,7 +150,16 @@ pub async fn rpc_handler(
             };
             root_span.record("json_method", &request.method);
             let result = dispatch(&app_state, &request.method, request.params, request_id).await;
-            let response = Response::from_result(request.id.clone(), result);
+            let Some(id) = request.id.clone() else {
+                debug!(
+                    method = %request.method,
+                    ?result,
+                    ?request_id,
+                    "rpc_notification"
+                );
+                return HttpResponse::NoContent().finish();
+            };
+            let response = Response::from_result(id, result);
 
             if let Some(comparator) = &app_state.rpc_comparator {
                 let block_number = if let Some(data_provider) = &app_state.data_provider {
@@ -205,10 +214,10 @@ pub async fn rpc_handler(
 
                     async move {
                         let Ok(request) = Request::from_raw_value(json_request) else {
-                            return Response::from_result(
+                            return Some(Response::from_result(
                                 RequestId::Null,
                                 Err(JsonRpcError::new(ErrorCode::InvalidRequest)),
-                            );
+                            ));
                         };
 
                         let (state, id, method, params) =
@@ -216,12 +225,19 @@ pub async fn rpc_handler(
 
                         let result = dispatch(&state, &method, params, request_id).await;
 
-                        Response::from_result(id, result)
+                        let Some(id) = id else {
+                            debug!(%method, ?result, ?request_id, "rpc_batch_notification");
+                            return None;
+                        };
+
+                        Some(Response::from_result(id, result))
                     }
                 })
                 .buffered(app_state.batch_concurrent_limit as usize)
                 .take_while(|response| {
-                    batch_response_json_serialized_len += response.json_serialized_len();
+                    if let Some(response) = response {
+                        batch_response_json_serialized_len += response.json_serialized_len();
+                    }
 
                     let take =
                         batch_response_json_serialized_len <= app_state.max_response_size as usize;
@@ -235,6 +251,11 @@ pub async fn rpc_handler(
                 return HttpResponse::Ok().json(Response::from_error(
                     JsonRpcError::max_response_size_exceeded(),
                 ));
+            }
+
+            let batch_response: Vec<_> = batch_response.into_iter().flatten().collect();
+            if batch_response.is_empty() {
+                return HttpResponse::NoContent().finish();
             }
 
             ResponseWrapper::Batch(batch_response)
