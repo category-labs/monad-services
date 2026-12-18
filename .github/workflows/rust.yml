@@ -104,6 +104,8 @@ jobs:
       - name: Install tools
         run: cargo binstall --no-confirm cargo-shear
 
+      - uses: Swatinem/rust-cache@v2
+
       - name: Verify lockfile
         run: cargo update --workspace --locked
 
