@@ -930,11 +930,7 @@ pub async fn monad_eth_feeHistory<T: Triedb>(
         get_next_block_base_fee(data_provider, params.newest_block, last_base_fee).await?;
     base_fee_per_gas_history.push(next_block_base_fee.into());
 
-    let rewards = if percentiles.is_some() {
-        Some(rewards)
-    } else {
-        Some(vec![])
-    };
+    let rewards = percentiles.map(|_| rewards);
 
     Ok(MonadFeeHistory(FeeHistory {
         base_fee_per_gas: base_fee_per_gas_history,
@@ -1034,7 +1030,7 @@ mod tests {
         SignableTransaction, TxEip1559, TxEip2930,
     };
     use alloy_primitives::{Bloom, Bytes, FixedBytes, Log, LogData, B256};
-    use alloy_rpc_types::{AccessList, AccessListItem};
+    use alloy_rpc_types::{AccessList, AccessListItem, FeeHistory};
     use alloy_signer::SignerSync;
     use alloy_signer_local::PrivateKeySigner;
     use monad_chain_config::execution_revision::MonadExecutionRevision;
@@ -1403,7 +1399,7 @@ mod tests {
         assert_eq!(res.0.oldest_block, 999);
         assert_eq!(res.0.base_fee_per_gas, vec![1_000, 2_000]);
         assert_eq!(res.0.gas_used_ratio, vec![gas_used]);
-        assert_eq!(res.0.reward, Some(vec![]));
+        assert_eq!(res.0.reward, None);
 
         let res = monad_eth_feeHistory(
             &data_provider,
@@ -1418,7 +1414,7 @@ mod tests {
         assert_eq!(res.0.oldest_block, 998);
         assert_eq!(res.0.base_fee_per_gas, vec![5_000, 1_000, 2_000]);
         assert_eq!(res.0.gas_used_ratio, vec![0.0, gas_used]);
-        assert_eq!(res.0.reward, Some(vec![]));
+        assert_eq!(res.0.reward, None);
     }
 
     /// When transactions have different gas_used values that don't correlate with rewards,
@@ -2221,5 +2217,20 @@ mod tests {
 
         assert!(!raw.0.is_empty(), "raw bytes should not be empty");
         assert_eq!(filled_tx.to, None);
+    }
+
+    #[test]
+    fn fee_history_omits_reward_without_percentiles() {
+        let response = MonadFeeHistory(FeeHistory {
+            base_fee_per_gas: vec![1, 2],
+            gas_used_ratio: vec![0.5],
+            base_fee_per_blob_gas: vec![0, 0],
+            blob_gas_used_ratio: vec![0.0],
+            oldest_block: 1,
+            reward: None,
+        });
+
+        let value = serde_json::to_value(response).unwrap();
+        assert!(!value.as_object().unwrap().contains_key("reward"));
     }
 }
