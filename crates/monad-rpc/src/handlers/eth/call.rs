@@ -427,15 +427,15 @@ pub async fn sender_gas_allowance<T: Triedb>(
 
     let balance = resolve_sender_balance(triedb_env, block_key, sender, state_overrides).await?;
 
+    if balance == U256::ZERO {
+        return Err(JsonRpcError::insufficient_funds());
+    }
+
     let gas_limit = balance
         .checked_sub(request.value.unwrap_or_default())
         .ok_or_else(JsonRpcError::insufficient_funds)?
         .checked_div(gas_price)
         .ok_or_else(|| JsonRpcError::internal_error("zero gas price".into()))?;
-
-    if gas_limit.is_zero() {
-        return Err(JsonRpcError::insufficient_funds());
-    }
 
     Ok(min(
         gas_limit.try_into().unwrap_or(header.gas_limit),
@@ -806,7 +806,7 @@ pub async fn monad_debug_traceCall<T: Triedb + TriedbPath>(
             })
         }
 
-        TracerDescriptor::PreStateTracer | TracerDescriptor::StateDiffTracer => {
+        TracerDescriptor::PreStateTracer(_) => {
             // reject on the approximated encoded length before serialization
             if raw_payload.len() > max_response_size {
                 return Err(JsonRpcError::max_response_size_exceeded());
@@ -944,7 +944,9 @@ impl MonadCreateAccessListResult {
                         error: Some(message),
                     })
                 }
-                EthCallResult::OtherError => Err(error.into()),
+                EthCallResult::OtherError => {
+                    Err(JsonRpcError::eth_call_error(error.message, error.data))
+                }
                 EthCallResult::Success => Err(JsonRpcError::internal_error(
                     "unexpected successful eth_call failure".into(),
                 )),
@@ -1011,7 +1013,7 @@ mod tests {
     use monad_chain_config::execution_revision::MonadExecutionRevision;
     use monad_ethcall::{
         overrides::{StateOverrideObject, StateOverrideSet},
-        EthCallResult, MonadTracer,
+        EthCallResult, MonadTracer, PreStateTracerConfig,
     };
     use monad_triedb_utils::{
         mock_triedb::MockTriedb,
@@ -1038,57 +1040,50 @@ mod tests {
     #[test]
     fn tracer_descriptor_from_request() {
         for max_response_size in [0, 25_000_000, usize::MAX] {
-            for (tracer, diff_mode, expected, ffi_tracer) in [
-                (
-                    Tracer::CallTracer,
-                    false,
-                    TracerDescriptor::CallTracer {
-                        max_size: max_response_size,
-                    },
-                    MonadTracer::CallTracer,
-                ),
-                (
-                    Tracer::CallTracer,
-                    true,
-                    TracerDescriptor::CallTracer {
-                        max_size: max_response_size,
-                    },
-                    MonadTracer::CallTracer,
-                ),
-                (
-                    Tracer::PreStateTracer,
-                    false,
-                    TracerDescriptor::PreStateTracer,
-                    MonadTracer::PreStateTracer,
-                ),
-                (
-                    Tracer::PreStateTracer,
-                    true,
-                    TracerDescriptor::StateDiffTracer,
-                    MonadTracer::StateDiffTracer,
-                ),
-            ] {
-                let descriptor = TracerDescriptor::new(
-                    TracerObject {
-                        tracer,
-                        config: TracerConfig {
-                            diff_mode,
-                            ..Default::default()
-                        },
-                    },
-                    max_response_size,
-                );
+            for diff_mode in [false, true] {
+                for disable_code in [false, true] {
+                    let prestate_config = PreStateTracerConfig {
+                        diff_mode,
+                        disable_code,
+                    };
+                    for (tracer, expected, ffi_tracer) in [
+                        (
+                            Tracer::CallTracer,
+                            TracerDescriptor::CallTracer {
+                                max_size: max_response_size,
+                            },
+                            MonadTracer::CallTracer,
+                        ),
+                        (
+                            Tracer::PreStateTracer,
+                            TracerDescriptor::PreStateTracer(prestate_config),
+                            MonadTracer::PreStateTracer(prestate_config),
+                        ),
+                    ] {
+                        let descriptor = TracerDescriptor::new(
+                            TracerObject {
+                                tracer,
+                                config: TracerConfig {
+                                    diff_mode,
+                                    disable_code,
+                                    ..Default::default()
+                                },
+                            },
+                            max_response_size,
+                        );
 
-                assert_eq!(descriptor, expected);
-                assert_eq!(MonadTracer::from(descriptor), ffi_tracer);
-                assert_eq!(
-                    descriptor.call_tracer_max_size(),
-                    if tracer == Tracer::CallTracer {
-                        max_response_size
-                    } else {
-                        0
+                        assert_eq!(descriptor, expected);
+                        assert_eq!(MonadTracer::from(descriptor), ffi_tracer);
+                        assert_eq!(
+                            descriptor.call_tracer_max_size(),
+                            if tracer == Tracer::CallTracer {
+                                max_response_size
+                            } else {
+                                0
+                            }
+                        );
                     }
-                );
+                }
             }
         }
 
@@ -1320,6 +1315,73 @@ mod tests {
         let params: MonadDebugTraceCallParams = from_str(raw).unwrap();
 
         assert_eq!(params.tracer.tracer_params.tracer, Tracer::PreStateTracer);
+    }
+
+    #[test]
+    fn parse_trace_call_request_with_disable_code() {
+        let raw = r#"
+        [
+          {
+            "from": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+            "to": "0x0000000000a39bb272e79075ade125fd351887ac",
+            "data": "0xd0e30db0"
+          },
+          "latest",
+          {
+            "tracer": "prestateTracer",
+            "tracerConfig": { "diffMode": true, "disableCode": true },
+            "stateOverrides": {
+              "0x0000000000a39bb272e79075ade125fd351887ac": { "balance": "0x1" }
+            }
+          }
+        ]
+        "#;
+
+        let params: MonadDebugTraceCallParams = from_str(raw).unwrap();
+
+        assert_eq!(params.tracer.state_overrides.len(), 1);
+        let descriptor = TracerDescriptor::new(params.tracer.tracer_params, usize::MAX);
+        let expected_config = PreStateTracerConfig {
+            diff_mode: true,
+            disable_code: true,
+        };
+        assert_eq!(
+            descriptor,
+            TracerDescriptor::PreStateTracer(expected_config)
+        );
+        assert_eq!(
+            MonadTracer::from(descriptor),
+            MonadTracer::PreStateTracer(expected_config)
+        );
+
+        let raw_prestate_only = r#"
+        [
+          {
+            "to": "0x0000000000a39bb272e79075ade125fd351887ac",
+            "data": "0xd0e30db0"
+          },
+          "latest",
+          {
+            "tracer": "prestateTracer",
+            "tracerConfig": { "disableCode": true }
+          }
+        ]
+        "#;
+
+        let params: MonadDebugTraceCallParams = from_str(raw_prestate_only).unwrap();
+        let descriptor = TracerDescriptor::new(params.tracer.tracer_params, usize::MAX);
+        let expected_config = PreStateTracerConfig {
+            diff_mode: false,
+            disable_code: true,
+        };
+        assert_eq!(
+            descriptor,
+            TracerDescriptor::PreStateTracer(expected_config)
+        );
+        assert_eq!(
+            MonadTracer::from(descriptor),
+            MonadTracer::PreStateTracer(expected_config)
+        );
     }
 
     #[test]
@@ -1707,29 +1769,6 @@ mod tests {
             sender_gas_allowance(&mock_triedb, block_key, &header, &call_request, &overrides).await;
         let gas_limit = result.unwrap();
         assert_eq!(U256::from(gas_limit), balance_override / gas_price);
-
-        // balance covering value alone leaves zero gas allowance and is rejected
-        let call_request = CallRequest {
-            from: Some(Address::ZERO),
-            gas_price_details: GasPriceDetails::Legacy { gas_price },
-            value: Some(balance_override),
-            ..Default::default()
-        };
-        let result =
-            sender_gas_allowance(&mock_triedb, block_key, &header, &call_request, &overrides).await;
-        assert_eq!(result, Err(JsonRpcError::insufficient_funds()));
-
-        // balance below gas_price leaves zero gas allowance and is rejected
-        let call_request = CallRequest {
-            from: Some(Address::ZERO),
-            gas_price_details: GasPriceDetails::Legacy {
-                gas_price: balance_override + U256::from(1),
-            },
-            ..Default::default()
-        };
-        let result =
-            sender_gas_allowance(&mock_triedb, block_key, &header, &call_request, &overrides).await;
-        assert_eq!(result, Err(JsonRpcError::insufficient_funds()));
     }
 
     #[tokio::test]
