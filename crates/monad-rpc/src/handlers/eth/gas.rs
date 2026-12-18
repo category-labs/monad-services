@@ -958,8 +958,6 @@ fn calculate_fee_history_rewards(
     }
 
     let transactions_len = transactions.len();
-
-    // Get the reward and gas used for each transaction using receipt.
     let gas_and_rewards = transactions
         .into_iter()
         .zip(receipts)
@@ -970,23 +968,24 @@ fn calculate_fee_history_rewards(
         })
         .sorted_by_key(|(_, reward)| *reward)
         .collect::<Vec<_>>();
+    let cumulative_gas_used = gas_and_rewards
+        .iter()
+        .scan(0u64, |cumulative, (gas_used, _)| {
+            *cumulative += *gas_used;
+            Some(*cumulative)
+        })
+        .collect_vec();
 
-    let mut idx = 0;
-    let mut cumulative_gas_used: u64 = 0;
-    let mut rewards = Vec::new();
-
-    for pct in percentiles {
-        let gas_threshold = (block_gas_used as f64 * pct / 100.0).round() as u64;
-        while cumulative_gas_used < gas_threshold && idx < transactions_len {
-            cumulative_gas_used += gas_and_rewards[idx].0;
-            idx += 1;
-        }
-        // Clamp idx to valid range
-        let reward_idx = idx.min(transactions_len - 1);
-        rewards.push(gas_and_rewards[reward_idx].1);
-    }
-
-    rewards
+    percentiles
+        .iter()
+        .map(|pct| {
+            let gas_threshold = (block_gas_used as f64 * pct / 100.0) as u64;
+            let idx = cumulative_gas_used
+                .partition_point(|cumulative| *cumulative < gas_threshold)
+                .min(transactions_len - 1);
+            gas_and_rewards[idx].1
+        })
+        .collect()
 }
 
 pub async fn get_next_block_base_fee<T>(
@@ -1383,7 +1382,7 @@ mod tests {
         assert_eq!(res.0.oldest_block, 1000);
         assert_eq!(res.0.base_fee_per_gas, vec![2_000, 2_000]);
         assert_eq!(res.0.gas_used_ratio, vec![gas_used]);
-        assert_eq!(res.0.reward, Some(vec![vec![1000, 2000]]));
+        assert_eq!(res.0.reward, Some(vec![vec![0, 1000]]));
 
         // Fetch block history with explicit block heights
         let res = monad_eth_feeHistory(
@@ -1472,6 +1471,42 @@ mod tests {
                 rewards
             );
         }
+    }
+
+    #[test]
+    fn test_fee_history_rewards_match_geth_threshold_boundaries() {
+        let sender = FixedBytes::<32>::from([2u8; 32]);
+        let base_fee = 1000u64;
+        let txs = vec![
+            make_tx(sender, 2000, 2000, 10, 1, 1),
+            make_tx(sender, 3000, 3000, 20, 2, 1),
+            make_tx(sender, 4000, 4000, 70, 3, 1),
+        ];
+        let receipts = vec![make_receipt(10), make_receipt(20), make_receipt(70)];
+        let signer = PrivateKeySigner::from_bytes(&sender).unwrap();
+        let from_addr = signer.address();
+        let transactions = txs
+            .into_iter()
+            .map(|tx| alloy_rpc_types::Transaction {
+                inner: Recovered::new_unchecked(tx, from_addr),
+                block_hash: None,
+                block_number: None,
+                block_timestamp: None,
+                transaction_index: None,
+                effective_gas_price: None,
+            })
+            .collect();
+
+        let percentiles = vec![0.0, 10.0, 10.9, 30.0, 100.0];
+        let rewards = calculate_fee_history_rewards(
+            transactions,
+            receipts,
+            base_fee,
+            100,
+            Some(&percentiles),
+        );
+
+        assert_eq!(rewards, vec![1000, 1000, 1000, 2000, 3000]);
     }
 
     #[test]
