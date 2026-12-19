@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::HashMap,
     pin::pin,
     sync::Arc,
     time::{Duration, Instant},
@@ -25,14 +24,14 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use actix_ws::{AggregatedMessage, CloseCode, CloseReason, Closed};
 use alloy_rpc_types::eth::{pubsub::Params, Filter, FilteredParams};
 use futures::StreamExt;
-use itertools::Either;
 use monad_exec_events::BlockCommitState;
 use rand::Rng;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::value::RawValue;
 use tokio::sync::{broadcast, Semaphore, TryAcquireError};
 use tracing::{debug, error, warn};
 
+use super::subscription::{SubscriptionId, Subscriptions};
 use crate::{
     event::{
         events::LogNotification, EventServerClientError, EventServerEvent, EventServerSubscription,
@@ -42,7 +41,7 @@ use crate::{
     types::{
         eth_json::{
             serialize_result, EthSubscribeRequest, EthSubscribeResult, EthUnsubscribeRequest,
-            FixedData, SubscriptionKind,
+            SubscriptionKind,
         },
         jsonrpc::{
             serialize_with_size_limit, ErrorCode, JsonRpcError, Notification, Request,
@@ -57,9 +56,6 @@ const RECV_MAX_FRAME_SIZE: usize = 256 * 1024;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
 const CLIENT_TIMEOUT_SECS: u64 = 60;
 const COMMIT_STATE_FILTER: BlockCommitState = BlockCommitState::Proposed;
-
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, Deserialize, Serialize)]
-pub struct SubscriptionId(pub FixedData<16>);
 
 #[derive(Clone)]
 pub struct ConnectionLimit(Arc<Semaphore>);
@@ -116,8 +112,7 @@ pub async fn ws_handler(
             metrics.record_websocket_connection(1);
         }
 
-        let mut subscriptions: HashMap<SubscriptionKind, Vec<(SubscriptionId, Option<Filter>)>> =
-            HashMap::default();
+        let mut subscriptions = Subscriptions::default();
 
         let close_reason = handler(
             &mut session,
@@ -138,9 +133,7 @@ pub async fn ws_handler(
         if let Some(metrics) = &app_state.metrics {
             metrics.record_websocket_connection(-1);
 
-            subscriptions.into_iter().for_each(|(_, subs)| {
-                metrics.record_websocket_topic(-(subs.len() as i64));
-            });
+            metrics.record_websocket_topic(-(subscriptions.len() as i64));
         }
 
         drop(permit);
@@ -154,7 +147,7 @@ async fn handler(
     msg_stream: actix_ws::MessageStream,
     hostname: &String,
     peer_addr: &Option<String>,
-    subscriptions: &mut HashMap<SubscriptionKind, Vec<(SubscriptionId, Option<Filter>)>>,
+    subscriptions: &mut Subscriptions,
     event_server_subscription: EventServerSubscription,
     app_state: &web::Data<MonadRpcResources>,
     subscription_limit: u16,
@@ -293,7 +286,7 @@ async fn handler(
 
 async fn handle_notification(
     session: &mut actix_ws::Session,
-    subscriptions: &HashMap<SubscriptionKind, Vec<(SubscriptionId, Option<Filter>)>>,
+    subscriptions: &Subscriptions,
     msg: EventServerEvent,
     max_response_size: usize,
 ) -> Result<(), CloseReason> {
@@ -309,31 +302,19 @@ async fn handle_notification(
             header,
             transactions,
         } => {
-            for (id, _) in subscriptions
-                .get(&SubscriptionKind::MonadNewHeads)
-                .map(|x| x.iter())
-                .unwrap_or_default()
-            {
+            for id in subscriptions.iter_monad_new_heads() {
                 send_notification(session, id, header.as_ref(), max_response_size).await?;
             }
 
             if commit_state == COMMIT_STATE_FILTER {
-                for (id, _) in subscriptions
-                    .get(&SubscriptionKind::NewHeads)
-                    .map(|x| x.iter())
-                    .unwrap_or_default()
-                {
+                for id in subscriptions.iter_new_heads() {
                     send_notification(session, id, header.data.as_ref(), max_response_size).await?;
                 }
             }
 
             let iter_logs = || transactions.iter().flat_map(|(_, _, logs)| logs.iter());
 
-            for (id, filter) in subscriptions
-                .get(&SubscriptionKind::MonadLogs)
-                .map(|x| x.iter())
-                .unwrap_or_default()
-            {
+            for (id, filter) in subscriptions.iter_monad_logs() {
                 let Some(logs) = apply_logs_filter(filter, header.data.as_ref(), iter_logs())
                 else {
                     continue;
@@ -345,11 +326,7 @@ async fn handle_notification(
             }
 
             if commit_state == COMMIT_STATE_FILTER {
-                for (id, filter) in subscriptions
-                    .get(&SubscriptionKind::Logs)
-                    .map(|x| x.iter())
-                    .unwrap_or_default()
-                {
+                for (id, filter) in subscriptions.iter_logs() {
                     let Some(logs) = apply_logs_filter(filter, header.data.as_ref(), iter_logs())
                     else {
                         continue;
@@ -369,42 +346,37 @@ async fn handle_notification(
 
 #[inline]
 fn apply_logs_filter<'a>(
-    filter: &'a Option<Filter>,
+    filter: &'a Filter,
     header: &alloy_rpc_types::eth::Header,
     logs: impl Iterator<Item = &'a LogNotification> + 'a,
 ) -> Option<impl Iterator<Item = &'a LogNotification> + 'a> {
-    if let Some(filter) = filter {
-        let filtered_params: FilteredParams = FilteredParams::new(Some(filter.clone()));
+    let filtered_params: FilteredParams = FilteredParams::new(Some(filter.clone()));
 
-        if !filtered_params.filter_block_range(header.number)
-            || !filtered_params.filter_block_hash(header.hash)
-        {
-            return None;
-        }
-
-        if !FilteredParams::matches_address(
-            header.logs_bloom,
-            &FilteredParams::address_filter(&filter.address),
-        ) || !FilteredParams::matches_topics(
-            header.logs_bloom,
-            &FilteredParams::topics_filter(&filter.topics),
-        ) {
-            // The block's bloom filter doesn't match the filter, so we can skip this block.
-            return None;
-        }
-
-        Some(Either::Left(logs.filter(move |log| {
-            filtered_params.filter_address(&log.data.address())
-                && filtered_params.filter_topics(log.data.topics())
-        })))
-    } else {
-        Some(Either::Right(logs))
+    if !filtered_params.filter_block_range(header.number)
+        || !filtered_params.filter_block_hash(header.hash)
+    {
+        return None;
     }
+
+    if !FilteredParams::matches_address(
+        header.logs_bloom,
+        &FilteredParams::address_filter(&filter.address),
+    ) || !FilteredParams::matches_topics(
+        header.logs_bloom,
+        &FilteredParams::topics_filter(&filter.topics),
+    ) {
+        return None;
+    }
+
+    Some(logs.filter(move |log| {
+        filtered_params.filter_address(&log.data.address())
+            && filtered_params.filter_topics(log.data.topics())
+    }))
 }
 
 async fn handle_request(
     ctx: &mut actix_ws::Session,
-    subscriptions: &mut HashMap<SubscriptionKind, Vec<(SubscriptionId, Option<Filter>)>>,
+    subscriptions: &mut Subscriptions,
     subscription_limit: u16,
     app_state: &MonadRpcResources,
     request: Request<'_>,
@@ -436,41 +408,10 @@ async fn handle_request(
                 return Ok(());
             };
 
-            let filter = match req.params {
-                Params::None => None,
-                Params::Logs(filter) => Some(*filter),
-                Params::Bool(_) | Params::TransactionReceipts(_) => {
-                    let Some(id) = request.id else {
-                        return Ok(());
-                    };
-                    if let Err(err) = ctx
-                        .text(to_response(&crate::types::jsonrpc::Response::new(
-                            None,
-                            Some(JsonRpcError::invalid_params()),
-                            id,
-                        )))
-                        .await
-                    {
-                        warn!(
-                            ?err,
-                            "ws handle_request eth_subscribe failed to send invalid_params error"
-                        );
-                        return Err(CloseReason {
-                            code: ws::CloseCode::Error,
-                            description: None,
-                        });
-                    }
+            let EthSubscribeRequest { kind, params } = req;
+            debug!(subscription_kind = ?kind, "ws handle_request eth_subscribe received subscribe request");
 
-                    return Ok(());
-                }
-            };
-
-            debug!(subscription_kind = ?req.kind, "ws handle_request eth_subscribe received subscribe request");
-
-            let subscription_count = subscriptions
-                .values()
-                .map(|vec| vec.len() as u16)
-                .sum::<u16>();
+            let subscription_count = subscriptions.len() as u16;
 
             if (subscription_count + 1) > subscription_limit {
                 let Some(id) = request.id else {
@@ -501,21 +442,58 @@ async fn handle_request(
             }
 
             let mut rng = rand::thread_rng();
-            let random_bytes: [u8; 16] = rng.gen();
-            let id = SubscriptionId(FixedData(random_bytes));
+            let id = SubscriptionId::new(rng.gen());
 
-            subscriptions
-                .entry(req.kind)
-                .or_default()
-                .push((id, filter));
+            match (kind, params) {
+                (SubscriptionKind::NewHeads, Params::None) => subscriptions.add_new_heads(id),
+                (SubscriptionKind::Logs, Params::None) => {
+                    subscriptions.add_logs(id, Filter::default())
+                }
+                (SubscriptionKind::Logs, Params::Logs(filter)) => {
+                    subscriptions.add_logs(id, *filter)
+                }
+                (SubscriptionKind::MonadNewHeads, Params::None) => {
+                    subscriptions.add_monad_new_heads(id)
+                }
+                (SubscriptionKind::MonadLogs, Params::None) => {
+                    subscriptions.add_monad_logs(id, Filter::default())
+                }
+                (SubscriptionKind::MonadLogs, Params::Logs(filter)) => {
+                    subscriptions.add_monad_logs(id, *filter)
+                }
+                _ => {
+                    let Some(id) = request.id else {
+                        return Ok(());
+                    };
+                    if let Err(err) = ctx
+                        .text(to_response(&crate::types::jsonrpc::Response::new(
+                            None,
+                            Some(JsonRpcError::invalid_params()),
+                            id,
+                        )))
+                        .await
+                    {
+                        warn!(
+                            ?err,
+                            "ws handle_request eth_subscribe failed to send invalid_params error"
+                        );
+                        return Err(CloseReason {
+                            code: ws::CloseCode::Error,
+                            description: None,
+                        });
+                    }
 
-            if let Some(metrics) = &app_state.metrics {
-                metrics.record_websocket_topic(1);
+                    return Ok(());
+                }
             }
 
             let Some(req_id) = request.id else {
+                if let Some(metrics) = &app_state.metrics {
+                    metrics.record_websocket_topic(1);
+                }
                 return Ok(());
             };
+
             if let Err(err) = ctx
                 .text(to_response(&crate::types::jsonrpc::Response::from_result(
                     req_id,
@@ -523,6 +501,7 @@ async fn handle_request(
                 )))
                 .await
             {
+                subscriptions.remove(id);
                 warn!(
                     ?err,
                     "ws handle_request eth_subscribe failed to send subscription response"
@@ -531,6 +510,10 @@ async fn handle_request(
                     code: ws::CloseCode::Error,
                     description: None,
                 });
+            }
+
+            if let Some(metrics) = &app_state.metrics {
+                metrics.record_websocket_topic(1);
             }
         }
         "eth_unsubscribe" => {
@@ -562,15 +545,7 @@ async fn handle_request(
 
             debug!(subscription_id = ?req.id, "ws handle_request eth_unsubscribe received unsubscribe request");
 
-            let mut exists: bool = false;
-            for vec in subscriptions.values_mut() {
-                let original_len = vec.len();
-                vec.retain(|x| x.0 != SubscriptionId(req.id));
-                if vec.len() < original_len {
-                    exists = true;
-                    break;
-                }
-            }
+            let exists = subscriptions.remove(SubscriptionId(req.id));
 
             if exists {
                 if let Some(metrics) = &app_state.metrics {

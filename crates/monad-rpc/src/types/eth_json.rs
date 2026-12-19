@@ -462,7 +462,7 @@ pub struct EthSubscribeRequest {
     pub params: Params,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub enum SubscriptionKind {
     // Equivalent to Geth's "newHeads" subscription.
