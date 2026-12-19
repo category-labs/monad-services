@@ -6,7 +6,6 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    types: [ opened, synchronize, reopened, edited ]
 
 permissions:
   contents: read
@@ -36,19 +35,36 @@ env:
   TRIEDB_TARGET: triedb_driver
 
 jobs:
+  format:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - run: rustup toolchain install nightly-2025-12-09 --profile minimal --component rustfmt
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@v1.15.7
+
+      - name: Install tools
+        run: cargo +nightly-2025-12-09 binstall --no-confirm cargo-sort
+
+      - name: Format TOML
+        run: cargo +nightly-2025-12-09 sort --workspace --grouped --check
+
+      - name: Format
+        run: cargo +nightly-2025-12-09 fmt --all --check
+
   build:
     runs-on: ubuntu-26.04-32
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Install dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y software-properties-common
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update && sudo apt-get install -y \
             libboost-fiber1.83.0 \
             libboost-json1.83.0 \
@@ -77,23 +93,16 @@ jobs:
             libhugetlbfs-dev \
             libmagicenum-dev
 
-      - run: rustup toolchain install nightly-2025-12-09 --profile minimal --component rustfmt
       - run: rustup toolchain install 1.97.1-x86_64-unknown-linux-gnu --profile minimal --component clippy
 
       - name: Install cargo-binstall
         uses: cargo-bins/cargo-binstall@v1.15.7
 
       - name: Install tools
-        run: cargo binstall --no-confirm cargo-shear cargo-sort
+        run: cargo binstall --no-confirm cargo-shear
 
       - name: Verify lockfile
         run: cargo update --workspace --locked
-
-      - name: Format TOML
-        run: cargo sort --workspace --grouped --check
-
-      - name: Format
-        run: cargo +nightly-2025-12-09 fmt --all --check
 
       - name: Lint unused dependencies (cargo-shear)
         run: cargo shear

@@ -10,12 +10,23 @@ on:
     paths-ignore:
       - 'debian/**'
   pull_request:
-    types: [ opened, synchronize, reopened, edited ]
     paths-ignore:
       - 'debian/**'
 
 permissions:
   contents: read
+
+concurrency:
+  group: >
+    ${{
+      github.event_name == 'merge_group'
+      && format('merge-group-{0}-license', github.run_id)
+      ||
+        github.event_name == 'pull_request'
+        && format('pr-{0}-license', github.event.pull_request.number)
+        || format('push-{0}-license', github.ref)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check-license:
