@@ -192,18 +192,18 @@ impl BlockBuffer {
             .map(|(_, tx_receipt, _)| tx_receipt)
             .enumerate()
         {
-            let tx_hash = tx_receipt.transaction_hash;
+            let tx_hash = tx_receipt.data.transaction_hash;
 
             if self
                 .tx_by_hash
                 .insert(
-                    tx_receipt.transaction_hash,
+                    tx_receipt.data.transaction_hash,
                     (
                         BlockBufferTxLoc {
                             block_height,
                             tx_idx: tx_idx as u64,
                         },
-                        tx_receipt.value().clone(),
+                        tx_receipt.data.value().clone(),
                     ),
                 )
                 .is_some()

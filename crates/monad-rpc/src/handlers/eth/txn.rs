@@ -327,7 +327,7 @@ pub async fn monad_eth_sendRawTransactionSync(
                         continue;
                     }
 
-                    return Ok(MonadTransactionReceipt(tx_receipt.value().clone()));
+                    return Ok(MonadTransactionReceipt(tx_receipt.data.value().clone()));
                 }
             }
         }

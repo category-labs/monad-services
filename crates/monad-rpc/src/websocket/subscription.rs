@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use alloy_primitives::B256;
 use alloy_rpc_types::eth::Filter;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,8 @@ pub(crate) struct Subscriptions {
     monad_new_heads: HashSet<SubscriptionId>,
     logs: HashMap<SubscriptionId, Filter>,
     monad_logs: HashMap<SubscriptionId, Filter>,
+    transaction_receipts: HashMap<SubscriptionId, Option<Vec<B256>>>,
+    monad_transaction_receipts: HashMap<SubscriptionId, Option<Vec<B256>>>,
 }
 
 impl Subscriptions {
@@ -54,8 +57,30 @@ impl Subscriptions {
         self.monad_logs.insert(id, filter);
     }
 
+    pub(crate) fn add_transaction_receipts(
+        &mut self,
+        id: SubscriptionId,
+        transaction_hashes: Option<Vec<B256>>,
+    ) {
+        self.transaction_receipts.insert(id, transaction_hashes);
+    }
+
+    pub(crate) fn add_monad_transaction_receipts(
+        &mut self,
+        id: SubscriptionId,
+        transaction_hashes: Option<Vec<B256>>,
+    ) {
+        self.monad_transaction_receipts
+            .insert(id, transaction_hashes);
+    }
+
     pub(crate) fn len(&self) -> usize {
-        self.new_heads.len() + self.monad_new_heads.len() + self.logs.len() + self.monad_logs.len()
+        self.new_heads.len()
+            + self.monad_new_heads.len()
+            + self.logs.len()
+            + self.monad_logs.len()
+            + self.transaction_receipts.len()
+            + self.monad_transaction_receipts.len()
     }
 
     pub(crate) fn iter_new_heads(&self) -> impl Iterator<Item = &SubscriptionId> {
@@ -74,6 +99,18 @@ impl Subscriptions {
         self.monad_logs.iter()
     }
 
+    pub(crate) fn iter_transaction_receipts(
+        &self,
+    ) -> impl Iterator<Item = (&SubscriptionId, &Option<Vec<B256>>)> {
+        self.transaction_receipts.iter()
+    }
+
+    pub(crate) fn iter_monad_transaction_receipts(
+        &self,
+    ) -> impl Iterator<Item = (&SubscriptionId, &Option<Vec<B256>>)> {
+        self.monad_transaction_receipts.iter()
+    }
+
     pub(crate) fn remove(&mut self, id: SubscriptionId) -> bool {
         if self.new_heads.remove(&id) {
             return true;
@@ -84,6 +121,12 @@ impl Subscriptions {
         if self.logs.remove(&id).is_some() {
             return true;
         }
-        self.monad_logs.remove(&id).is_some()
+        if self.monad_logs.remove(&id).is_some() {
+            return true;
+        }
+        if self.transaction_receipts.remove(&id).is_some() {
+            return true;
+        }
+        self.monad_transaction_receipts.remove(&id).is_some()
     }
 }

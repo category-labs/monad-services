@@ -471,10 +471,12 @@ pub enum SubscriptionKind {
     // Equivalent to Geth's "logs" subscription.
     // https://geth.ethereum.org/docs/interacting-with-geth/rpc/pubsub#logs
     Logs,
+    TransactionReceipts,
     // Subscribes to all heads with their corresponding commit state.
     MonadNewHeads,
     // Subscribes to all logs with their corresponding commit state.
     MonadLogs,
+    MonadTransactionReceipts,
 }
 
 #[derive(Deserialize)]

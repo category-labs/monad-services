@@ -22,6 +22,7 @@ use std::{
 use actix_http::ws;
 use actix_web::{web, HttpRequest, HttpResponse};
 use actix_ws::{AggregatedMessage, CloseCode, CloseReason, Closed};
+use alloy_primitives::B256;
 use alloy_rpc_types::eth::{pubsub::Params, Filter, FilteredParams};
 use futures::StreamExt;
 use monad_exec_events::BlockCommitState;
@@ -34,7 +35,8 @@ use tracing::{debug, error, warn};
 use super::subscription::{SubscriptionId, Subscriptions};
 use crate::{
     event::{
-        events::LogNotification, EventServerClientError, EventServerEvent, EventServerSubscription,
+        events::{LogNotification, Transaction, TransactionReceiptNotification},
+        EventServerClientError, EventServerEvent, EventServerSubscription,
     },
     handlers::{resources::MonadRpcResources, rpc_select},
     middleware::TimingRequestId,
@@ -338,10 +340,43 @@ async fn handle_notification(
                     }
                 }
             }
+
+            let iter_receipts = || transactions.iter().map(|(tx, receipt, _)| (tx, receipt));
+
+            for (id, hashes) in subscriptions.iter_monad_transaction_receipts() {
+                for (_, receipt) in
+                    apply_transaction_receipt_filter(hashes.as_deref(), iter_receipts())
+                {
+                    send_notification(session, id, receipt.as_ref(), max_response_size).await?;
+                }
+            }
+
+            if commit_state == COMMIT_STATE_FILTER {
+                for (id, hashes) in subscriptions.iter_transaction_receipts() {
+                    for (_, receipt) in
+                        apply_transaction_receipt_filter(hashes.as_deref(), iter_receipts())
+                    {
+                        send_notification(session, id, receipt.data.as_ref(), max_response_size)
+                            .await?;
+                    }
+                }
+            }
         }
     }
 
     Ok(())
+}
+
+#[inline]
+fn apply_transaction_receipt_filter<'a>(
+    transaction_hashes: Option<&'a [B256]>,
+    receipts: impl Iterator<Item = (&'a Transaction, &'a TransactionReceiptNotification)> + 'a,
+) -> impl Iterator<Item = (&'a Transaction, &'a TransactionReceiptNotification)> + 'a {
+    receipts.filter(move |(tx, _)| {
+        transaction_hashes.map_or(true, |hashes| {
+            hashes.is_empty() || hashes.contains(tx.inner.tx_hash())
+        })
+    })
 }
 
 #[inline]
@@ -461,6 +496,13 @@ async fn handle_request(
                 (SubscriptionKind::MonadLogs, Params::Logs(filter)) => {
                     subscriptions.add_monad_logs(id, *filter)
                 }
+                (SubscriptionKind::TransactionReceipts, Params::TransactionReceipts(params)) => {
+                    subscriptions.add_transaction_receipts(id, params.transaction_hashes)
+                }
+                (
+                    SubscriptionKind::MonadTransactionReceipts,
+                    Params::TransactionReceipts(params),
+                ) => subscriptions.add_monad_transaction_receipts(id, params.transaction_hashes),
                 _ => {
                     let Some(id) = request.id else {
                         return Ok(());

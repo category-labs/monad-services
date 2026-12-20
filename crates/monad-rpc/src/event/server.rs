@@ -153,6 +153,15 @@ fn broadcast_block_updates(
         .iter_alloy_rpc_txs()
         .zip_eq(block.iter_alloy_rpc_tx_receipts())
         .map(|(tx, tx_receipt)| {
+            let transaction_receipt = JsonSerialized::new_shared_with_map(
+                MonadNotification {
+                    block_id,
+                    commit_state,
+                    data: tx_receipt.clone(),
+                },
+                |notification| notification.map(JsonSerialized::new_shared),
+            );
+
             let logs = tx_receipt
                 .logs()
                 .iter()
@@ -166,13 +175,9 @@ fn broadcast_block_updates(
                         |notification| notification.map(JsonSerialized::new_shared),
                     )
                 })
-                .collect_vec();
+                .collect::<Box<[_]>>();
 
-            (
-                JsonSerialized::new_shared(tx),
-                JsonSerialized::new_shared(tx_receipt),
-                logs.into_boxed_slice(),
-            )
+            (JsonSerialized::new_shared(tx), transaction_receipt, logs)
         })
         .collect_vec();
 

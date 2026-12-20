@@ -23,10 +23,17 @@ pub type HeaderNotification = SharedJsonSerialized<MonadNotification<Header>>;
 pub type Header = SharedJsonSerialized<alloy_rpc_types::eth::Header>;
 
 pub type BlockTransactions = Arc<Box<[BlockTransaction]>>;
-pub type BlockTransaction = (Transaction, TransactionReceipt, Box<[LogNotification]>);
+pub type BlockTransaction = (
+    Transaction,
+    TransactionReceiptNotification,
+    Box<[LogNotification]>,
+);
 
-pub type Transaction = SharedJsonSerialized<alloy_rpc_types::Transaction>;
-pub type TransactionReceipt = SharedJsonSerialized<alloy_rpc_types::TransactionReceipt>;
+pub type Transaction = SharedJsonSerialized<alloy_rpc_types::eth::Transaction>;
+
+pub type TransactionReceiptNotification =
+    SharedJsonSerialized<MonadNotification<TransactionReceipt>>;
+pub type TransactionReceipt = SharedJsonSerialized<alloy_rpc_types::eth::TransactionReceipt>;
 
 pub type LogNotification = SharedJsonSerialized<MonadNotification<Log>>;
 pub type Log = SharedJsonSerialized<alloy_rpc_types::eth::Log>;
