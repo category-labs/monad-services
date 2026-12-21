@@ -35,7 +35,7 @@ use crate::{
 
 pub fn resources() -> MonadRpcResources {
     MonadRpcResources {
-        txpool_bridge_client: Some(EthTxPoolBridgeClient::for_testing()),
+        txpool_bridge_client: Some(EthTxPoolBridgeClient::for_testing(vec![])),
         eth_call_handler: None,
         chain_id: 1337,
         data_provider: None,

@@ -79,12 +79,31 @@ impl EthTxPoolBridgeClient {
         self.state.get_status_by_address(address)
     }
 
-    pub fn for_testing() -> Self {
-        let (tx_sender, _) = flume::bounded(0);
+    #[cfg(test)]
+    pub fn for_testing(statuses: Vec<TxStatus>) -> Self {
+        let tx_sender_capacity = if statuses.is_empty() {
+            0
+        } else {
+            statuses.len() + 1
+        };
+        let (tx_sender, tx_receiver) = flume::bounded(tx_sender_capacity);
+
+        if !statuses.is_empty() {
+            tokio::spawn(async move {
+                for status in statuses {
+                    let (_, tx_status_recv_send): (TxEnvelope, TxStatusReceiverSender) =
+                        tx_receiver.recv_async().await.unwrap();
+                    let (status_sender, status_receiver) =
+                        tokio::sync::watch::channel(TxStatus::Unknown);
+                    tx_status_recv_send.send(status_receiver).unwrap();
+                    status_sender.send_replace(status);
+                }
+            });
+        }
 
         Self {
             tx_sender,
-            tx_sender_capacity: 0,
+            tx_sender_capacity,
 
             tx_inflight: Arc::new(()),
 
