@@ -744,7 +744,7 @@ fn parse_request<'p>(body: &'p bytes::Bytes) -> Result<Request<'p>, JsonRpcError
 //             EventServer::start_for_testing_with_delay(snapshot, Duration::from_secs(1));
 //
 //         let app_state = MonadRpcResources {
-//             txpool_bridge_client: Some(EthTxPoolBridgeClient::for_testing()),
+//             txpool_bridge_client: Some(EthTxPoolBridgeClient::for_testing(vec![])),
 //             eth_call_handler: None,
 //             chain_id: 1337,
 //             data_provider: None,

@@ -58,16 +58,6 @@ impl From<FilterError> for JsonRpcError {
     }
 }
 
-impl From<EthTxPoolDropReason> for JsonRpcError {
-    fn from(reason: EthTxPoolDropReason) -> Self {
-        let message = match reason {
-            EthTxPoolDropReason::InsufficientBalance => msg::INSUFFICIENT_FUNDS.to_string(),
-            _ => reason.as_user_string(),
-        };
-        JsonRpcError::with_message(ErrorCode::ServerError, message)
-    }
-}
-
 #[derive(Serialize, Debug, schemars::JsonSchema)]
 pub struct MonadEthGetLogsResult(pub Vec<MonadLog>);
 
@@ -243,7 +233,13 @@ async fn submit_to_txpool(
             ErrorCode::ServerError,
             "rejected".to_string(),
         )),
-        TxStatus::Dropped { reason } => Err(reason.into()),
+        TxStatus::Dropped { reason } => {
+            let message = match reason {
+                EthTxPoolDropReason::InsufficientBalance => msg::INSUFFICIENT_FUNDS.to_string(),
+                _ => reason.as_user_string(),
+            };
+            Err(JsonRpcError::with_message(ErrorCode::ServerError, message))
+        }
         TxStatus::Tracked | TxStatus::Committed => Ok(()),
         TxStatus::Unknown => {
             warn!("txpool tx status last value was unknown");
@@ -438,9 +434,9 @@ mod tests {
     use monad_eth_types::EthAccount;
     use monad_triedb_utils::mock_triedb::MockTriedb;
 
-    use super::{monad_eth_sendRawTransaction, MonadEthSendRawTransactionParams};
+    use super::{monad_eth_sendRawTransaction, submit_to_txpool, MonadEthSendRawTransactionParams};
     use crate::{
-        txpool::EthTxPoolBridgeClient,
+        txpool::{EthTxPoolBridgeClient, TxStatus},
         types::{
             eth_json::UnformattedData,
             jsonrpc::{msg, ErrorCode, JsonRpcError},
@@ -514,27 +510,33 @@ mod tests {
 
         for (idx, case) in expected_failures.into_iter().enumerate() {
             assert!(
-                monad_eth_sendRawTransaction(&EthTxPoolBridgeClient::for_testing(), case, 1, true)
-                    .await
-                    .is_err(),
+                monad_eth_sendRawTransaction(
+                    &EthTxPoolBridgeClient::for_testing(vec![]),
+                    case,
+                    1,
+                    true
+                )
+                .await
+                .is_err(),
                 "Expected error for case: {:?}",
                 idx + 1
             );
         }
     }
 
-    #[test]
-    fn dropped_tx_insufficient_balance() {
+    #[tokio::test]
+    async fn submit_to_txpool_insufficient_balance() {
+        let sender = FixedBytes::<32>::from([1u8; 32]);
+        let client = EthTxPoolBridgeClient::for_testing(vec![TxStatus::Dropped {
+            reason: EthTxPoolDropReason::InsufficientBalance,
+        }]);
+
         assert_eq!(
-            JsonRpcError::from(EthTxPoolDropReason::InsufficientBalance),
-            JsonRpcError::with_message(ErrorCode::ServerError, msg::INSUFFICIENT_FUNDS)
-        );
-        assert_eq!(
-            JsonRpcError::from(EthTxPoolDropReason::NonceTooLow),
-            JsonRpcError::with_message(
+            submit_to_txpool(&client, make_tx(sender, 1000, 1000, 21_000, 11, 1)).await,
+            Err(JsonRpcError::with_message(
                 ErrorCode::ServerError,
-                EthTxPoolDropReason::NonceTooLow.as_user_string(),
-            )
+                msg::INSUFFICIENT_FUNDS,
+            ))
         );
     }
 
