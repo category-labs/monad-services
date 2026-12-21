@@ -406,7 +406,10 @@ impl<'de> Deserialize<'de> for BlockTags {
 #[serde(untagged)]
 pub enum BlockTagOrHash {
     BlockTags(BlockTags),
-    Hash(EthHash),
+    Hash {
+        hash: EthHash,
+        require_canonical: bool,
+    },
 }
 
 // EIP-1898 allows users to pass a block tag or a block hash either as a string or as an object.
@@ -434,10 +437,20 @@ impl<'de> Deserialize<'de> for BlockTagOrHash {
     {
         match BlockTagOrHashHelper::deserialize(deserializer)? {
             BlockTagOrHashHelper::BlockTags(tags) => Ok(BlockTagOrHash::BlockTags(tags)),
-            BlockTagOrHashHelper::Hash(hash) => Ok(BlockTagOrHash::Hash(hash)),
-            BlockTagOrHashHelper::Object { tags, hash, .. } => match (tags, hash) {
+            BlockTagOrHashHelper::Hash(hash) => Ok(BlockTagOrHash::Hash {
+                hash,
+                require_canonical: false,
+            }),
+            BlockTagOrHashHelper::Object {
+                tags,
+                hash,
+                require_canonical,
+            } => match (tags, hash) {
                 (Some(tags), None) => Ok(BlockTagOrHash::BlockTags(tags)),
-                (None, Some(hash)) => Ok(BlockTagOrHash::Hash(hash)),
+                (None, Some(hash)) => Ok(BlockTagOrHash::Hash {
+                    hash,
+                    require_canonical,
+                }),
                 (Some(_), Some(_)) => Err(serde::de::Error::custom(
                     "cannot specify both blockNumber and blockHash",
                 )),
@@ -652,7 +665,13 @@ mod tests {
         assert_eq!(BlockTagOrHash::BlockTags(BlockTags::Number(Quantity(1))), x);
 
         let from_hash_string: BlockTagOrHash = serde_json::from_value(json!(hash)).unwrap();
-        assert!(matches!(from_hash_string, BlockTagOrHash::Hash(_)));
+        assert!(matches!(
+            from_hash_string,
+            BlockTagOrHash::Hash {
+                hash: _,
+                require_canonical: false,
+            }
+        ));
 
         let x: BlockTagOrHash = serde_json::from_value(json!({"blockNumber": "0x1"})).unwrap();
         assert_eq!(BlockTagOrHash::BlockTags(BlockTags::Number(Quantity(1))), x);
@@ -662,7 +681,13 @@ mod tests {
 
         let x: BlockTagOrHash =
             serde_json::from_value(json!({"blockHash": hash, "requireCanonical": true})).unwrap();
-        assert_eq!(from_hash_string, x);
+        assert!(matches!(
+            x,
+            BlockTagOrHash::Hash {
+                hash: _,
+                require_canonical: true,
+            }
+        ));
 
         serde_json::from_value::<BlockTagOrHash>(json!({"blockNumber": "0x1", "blockHash": hash}))
             .expect_err("object with both blockNumber and blockHash should be rejected");

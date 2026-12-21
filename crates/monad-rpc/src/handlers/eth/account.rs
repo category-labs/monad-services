@@ -213,11 +213,29 @@ mod tests {
     #[test]
     fn eip_1898_blockhash() {
         let res: MonadEthGetStorageAtParams = serde_json::from_str(r#"["0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF", "0x0", {"blockHash": "0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3"}]"#).unwrap();
-        assert!(matches!(res.block, super::BlockTagOrHash::Hash(_)));
+        assert!(matches!(
+            res.block,
+            super::BlockTagOrHash::Hash {
+                hash: _,
+                require_canonical: _,
+            }
+        ));
         let res: MonadEthGetStorageAtParams = serde_json::from_str(r#"["0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF", "0x0", {"blockHash": "0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3", "requireCanonical": false}]"#).unwrap();
-        assert!(matches!(res.block, super::BlockTagOrHash::Hash(_)));
+        assert!(matches!(
+            res.block,
+            super::BlockTagOrHash::Hash {
+                hash: _,
+                require_canonical: _,
+            }
+        ));
         let res: MonadEthGetStorageAtParams = serde_json::from_str(r#"["0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF", "0x0", {"blockHash": "0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3", "requireCanonical": true}]"#).unwrap();
-        assert!(matches!(res.block, super::BlockTagOrHash::Hash(_)));
+        assert!(matches!(
+            res.block,
+            super::BlockTagOrHash::Hash {
+                hash: _,
+                require_canonical: _,
+            }
+        ));
     }
 
     #[test]

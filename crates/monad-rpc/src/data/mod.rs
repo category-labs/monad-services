@@ -117,7 +117,10 @@ pub async fn try_get_block_key_from_tag_or_hash(
 ) -> Result<Option<BlockKey>, ChainStateError> {
     match block_reference {
         BlockTagOrHash::BlockTags(tag) => Ok(get_block_key_from_tag(triedb_env, tag)),
-        BlockTagOrHash::Hash(block_hash) => {
+        BlockTagOrHash::Hash {
+            hash: block_hash,
+            require_canonical,
+        } => {
             let latest_block_key = triedb_env.get_latest_proposed_block_key();
 
             let Some(block_number) = triedb_env
@@ -128,11 +131,25 @@ pub async fn try_get_block_key_from_tag_or_hash(
                 return Ok(None);
             };
 
-            Ok(Some(
-                triedb_env
-                    .get_block_key(SeqNum(block_number))
-                    .ok_or(ChainStateError::ResourceNotFound)?,
-            ))
+            let block_key = triedb_env
+                .get_block_key(SeqNum(block_number))
+                .ok_or(ChainStateError::ResourceNotFound)?;
+
+            if require_canonical {
+                let Some(header) = triedb_env
+                    .get_block_header(block_key)
+                    .await
+                    .map_err(ChainStateError::Triedb)?
+                else {
+                    return Ok(None);
+                };
+
+                if header.hash != block_hash.0 {
+                    return Ok(None);
+                }
+            }
+
+            Ok(Some(block_key))
         }
     }
 }
@@ -150,9 +167,14 @@ pub async fn get_block_key_from_tag_or_hash(
 fn resolve_block_height_from_buffer(view: &BlockBufferView, block: &BlockTagOrHash) -> Option<u64> {
     match block {
         BlockTagOrHash::BlockTags(tag) => Some(view.resolve_block_height_from_tag(tag)),
-        BlockTagOrHash::Hash(hash) => view
+        BlockTagOrHash::Hash {
+            hash,
+            require_canonical,
+        } => view
             .get_block_by_hash(&FixedBytes(hash.0))
-            .map(|block| block.header.number),
+            .and_then(|block| {
+                (!require_canonical || block.header.hash == hash.0).then_some(block.header.number)
+            }),
     }
 }
 
@@ -292,7 +314,10 @@ where
                     }
                 }
             }
-            BlockTagOrHash::Hash(hash) => {
+            BlockTagOrHash::Hash {
+                hash,
+                require_canonical: _,
+            } => {
                 let latest_block_key = get_latest_block_key(&self.triedb_env);
                 if let Some(block_num) = self
                     .triedb_env
@@ -521,9 +546,10 @@ where
                         BlockKey::Proposed(_) => None,
                     }
                 }
-                BlockTagOrHash::Hash(hash) => {
-                    archive_reader.try_get_block_by_hash(&hash.0.into()).await?
-                }
+                BlockTagOrHash::Hash {
+                    hash,
+                    require_canonical: _,
+                } => archive_reader.try_get_block_by_hash(&hash.0.into()).await?,
             };
             if let Some(block) = block {
                 if let Some(receipts_with_log_index) = archive_reader
@@ -854,9 +880,10 @@ where
                         _ => None,
                     }
                 }
-                BlockTagOrHash::Hash(hash) => {
-                    archive_reader.try_get_block_by_hash(&hash.0.into()).await?
-                }
+                BlockTagOrHash::Hash {
+                    hash,
+                    require_canonical: _,
+                } => archive_reader.try_get_block_by_hash(&hash.0.into()).await?,
             };
 
             if let Some(block) = block {
@@ -1735,7 +1762,13 @@ mod tests {
         let block_hash = block.header.hash_slow().0;
 
         let found = data_provider
-            .get_block(BlockTagOrHash::Hash(FixedData(block_hash)), false)
+            .get_block(
+                BlockTagOrHash::Hash {
+                    hash: FixedData(block_hash),
+                    require_canonical: false,
+                },
+                false,
+            )
             .await;
         assert!(found.is_ok());
 
@@ -1748,7 +1781,10 @@ mod tests {
         assert!(found.is_ok());
 
         data_provider
-            .get_block_header(BlockTagOrHash::Hash(FixedData(block_hash)))
+            .get_block_header(BlockTagOrHash::Hash {
+                hash: FixedData(block_hash),
+                require_canonical: false,
+            })
             .await
             .unwrap();
         data_provider
@@ -1768,7 +1804,10 @@ mod tests {
             .unwrap();
 
         data_provider
-            .get_block_receipts(BlockTagOrHash::Hash(FixedData(block_hash)))
+            .get_block_receipts(BlockTagOrHash::Hash {
+                hash: FixedData(block_hash),
+                require_canonical: false,
+            })
             .await
             .unwrap();
 
@@ -1779,7 +1818,10 @@ mod tests {
 
         data_provider
             .get_transaction_with_block_and_index(
-                BlockTagOrHash::Hash(crate::types::eth_json::FixedData(block_hash)),
+                BlockTagOrHash::Hash {
+                    hash: crate::types::eth_json::FixedData(block_hash),
+                    require_canonical: false,
+                },
                 0,
             )
             .await
