@@ -610,7 +610,7 @@ where
                                 }
                             }
                         } else {
-                            return Ok(vec![]);
+                            return Err(JsonRpcError::block_not_found());
                         }
                     }
                 };
@@ -1614,7 +1614,7 @@ mod tests {
 
     use alloy_consensus::{Block as ConsensusBlock, BlockBody, Header, TxEnvelope};
     use alloy_eips::BlockNumberOrTag;
-    use alloy_primitives::{Address, Bloom};
+    use alloy_primitives::{Address, Bloom, B256};
     use alloy_rlp::Encodable;
     use alloy_rpc_types::{Filter, FilterBlockOption};
     use monad_archive::{
@@ -1630,7 +1630,7 @@ mod tests {
         data::{calculate_block_size, DataProvider},
         types::{
             eth_json::{BlockTagOrHash, BlockTags, FixedData, Quantity},
-            jsonrpc::ErrorCode,
+            jsonrpc::{ErrorCode, JsonRpcError},
         },
     };
 
@@ -1820,6 +1820,20 @@ mod tests {
             .await
             .unwrap();
         assert!(!logs.is_empty());
+
+        let unknown_block_hash = B256::repeat_byte(0x11);
+        let err = data_provider
+            .get_logs(
+                Filter::new().at_block_hash(unknown_block_hash),
+                u32::MAX,
+                1,
+                false,
+                false,
+                1,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, JsonRpcError::block_not_found().code);
 
         let future_filter = Filter::new()
             .from_block(10)
