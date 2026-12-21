@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::collections::HashMap;
+
 use monad_rpc_docs::rpc;
 use monad_triedb_utils::triedb_env::Triedb;
 use serde::Deserialize;
@@ -21,7 +23,7 @@ use tracing::trace;
 use crate::{
     data::{get_block_key_from_tag_or_hash, DataProvider},
     types::{
-        eth_json::{BlockTagOrHash, EthAddress, StorageKey},
+        eth_json::{BlockTagOrHash, EthAddress, FixedData, StorageKey},
         jsonrpc::{JsonRpcError, JsonRpcResult},
     },
 };
@@ -140,6 +142,58 @@ pub async fn monad_eth_getStorageAt<T: Triedb>(
         true => Ok(format!("0x{}", hex::encode(storage_value))),
         false => Err(JsonRpcError::block_not_found()),
     }
+}
+
+const MAX_GET_STORAGE_SLOTS: usize = 1024;
+
+#[derive(Deserialize, Debug, schemars::JsonSchema)]
+pub struct MonadEthGetStorageValuesParams(
+    HashMap<EthAddress, Vec<StorageKey>>,
+    #[serde(default)] BlockTagOrHash,
+);
+
+#[rpc(method = "eth_getStorageValues")]
+#[allow(non_snake_case)]
+/// Returns values from multiple storage positions at multiple addresses.
+pub async fn monad_eth_getStorageValues<T: Triedb>(
+    data_provider: &DataProvider<T>,
+    params: MonadEthGetStorageValuesParams,
+) -> JsonRpcResult<HashMap<EthAddress, Vec<FixedData<32>>>> {
+    trace!("monad_eth_getStorageValues: {params:?}");
+
+    let total_slots = params.0.values().map(Vec::len).sum::<usize>();
+    if total_slots == 0 || total_slots > MAX_GET_STORAGE_SLOTS {
+        return Err(JsonRpcError::invalid_params());
+    }
+
+    let block_key = get_block_key_from_tag_or_hash(&data_provider.triedb_env, params.1)
+        .await
+        .ok_or_else(JsonRpcError::block_not_found)?;
+
+    let mut result = HashMap::with_capacity(params.0.len());
+    for (address, keys) in params.0 {
+        let mut values = Vec::with_capacity(keys.len());
+        for key in keys {
+            let value = data_provider
+                .triedb_env
+                .get_storage_at(block_key, address.0, key.0)
+                .await
+                .map_err(JsonRpcError::internal_error)?;
+            values.push(FixedData(value));
+        }
+        result.insert(address, values);
+    }
+
+    if !data_provider
+        .triedb_env
+        .get_state_availability(block_key)
+        .await
+        .map_err(JsonRpcError::internal_error)?
+    {
+        return Err(JsonRpcError::block_not_found());
+    }
+
+    Ok(result)
 }
 
 #[derive(Deserialize, Debug, schemars::JsonSchema)]
