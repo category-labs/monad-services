@@ -12,9 +12,9 @@ monad-query-write     = { path = "./crates/monad-query-write" }
 monad-rpc-docs        = { path = "./crates/monad-rpc/monad-rpc-docs" }
 monad-rpc-docs-derive = { path = "./crates/monad-rpc/monad-rpc-docs/monad-rpc-docs-derive" }
 
-monad-ethcall          = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
-monad-event-ring       = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
-monad-exec-events      = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+monad-ethcall          = { git = "https://github.com/category-labs/monad", rev = "8b115fa12f67f4c43ad6eeae5be6c9515e6beea4" }
+monad-event-ring       = { git = "https://github.com/category-labs/monad", rev = "8b115fa12f67f4c43ad6eeae5be6c9515e6beea4" }
+monad-exec-events      = { git = "https://github.com/category-labs/monad", rev = "8b115fa12f67f4c43ad6eeae5be6c9515e6beea4" }
 
 monad-chain-config     = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
 monad-compress         = { git = "https://github.com/category-labs/monad-bft", rev = "748cc3b3471e7516a9ec18f8e49467ead68669ad" }
@@ -124,5 +124,5 @@ opt-level = 3
 panic = "abort"
 
 [patch."https://github.com/category-labs/monad-bft"]
-monad-cxx    = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
-monad-triedb = { git = "https://github.com/category-labs/monad", rev = "656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d" }
+monad-cxx    = { git = "https://github.com/category-labs/monad", rev = "8b115fa12f67f4c43ad6eeae5be6c9515e6beea4" }
+monad-triedb = { git = "https://github.com/category-labs/monad", rev = "8b115fa12f67f4c43ad6eeae5be6c9515e6beea4" }
