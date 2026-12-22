@@ -4798,7 +4798,7 @@ dependencies = [
 [[package]]
 name = "monad-build"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d#656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d"
+source = "git+https://github.com/category-labs/monad?rev=8b115fa12f67f4c43ad6eeae5be6c9515e6beea4#8b115fa12f67f4c43ad6eeae5be6c9515e6beea4"
 dependencies = [
  "bindgen 0.71.1",
  "cargo_metadata",
@@ -4884,7 +4884,7 @@ dependencies = [
 [[package]]
 name = "monad-cxx"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d#656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d"
+source = "git+https://github.com/category-labs/monad?rev=8b115fa12f67f4c43ad6eeae5be6c9515e6beea4#8b115fa12f67f4c43ad6eeae5be6c9515e6beea4"
 dependencies = [
  "monad-build",
  "tracing",
@@ -4982,7 +4982,7 @@ dependencies = [
 [[package]]
 name = "monad-ethcall"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d#656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d"
+source = "git+https://github.com/category-labs/monad?rev=8b115fa12f67f4c43ad6eeae5be6c9515e6beea4#8b115fa12f67f4c43ad6eeae5be6c9515e6beea4"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -5000,7 +5000,7 @@ dependencies = [
 [[package]]
 name = "monad-event-ring"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d#656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d"
+source = "git+https://github.com/category-labs/monad?rev=8b115fa12f67f4c43ad6eeae5be6c9515e6beea4#8b115fa12f67f4c43ad6eeae5be6c9515e6beea4"
 dependencies = [
  "build-rs",
  "libc",
@@ -5010,7 +5010,7 @@ dependencies = [
 [[package]]
 name = "monad-exec-events"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d#656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d"
+source = "git+https://github.com/category-labs/monad?rev=8b115fa12f67f4c43ad6eeae5be6c9515e6beea4#8b115fa12f67f4c43ad6eeae5be6c9515e6beea4"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -5394,7 +5394,7 @@ dependencies = [
 [[package]]
 name = "monad-triedb"
 version = "0.1.0"
-source = "git+https://github.com/category-labs/monad?rev=656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d#656e3d2b0624c2d0aaa5ded47adc4390fe6ed91d"
+source = "git+https://github.com/category-labs/monad?rev=8b115fa12f67f4c43ad6eeae5be6c9515e6beea4#8b115fa12f67f4c43ad6eeae5be6c9515e6beea4"
 dependencies = [
  "futures",
  "monad-build",
