@@ -8,6 +8,6 @@ Standards-Version: 4.7.0
 Package: monad-services
 Architecture: amd64
 Depends: ca-certificates, ${shlibs:Depends}, ${misc:Depends}
-Replaces: monad (<< 0.17.0~)
-Description: Monad RPC binaries
+Replaces: monad (<< 0.18.0~)
+Description: Monad RPC and archive binaries
  maintained by the monad-services repository.
