@@ -53,7 +53,10 @@ impl DebugTraceParams for MonadDebugTraceTransactionParams {
         matches!(self.tracer.tracer, Tracer::PreStateTracer)
     }
     fn block_tag_or_hash(&self) -> BlockTagOrHash {
-        BlockTagOrHash::Hash(self.tx_hash)
+        BlockTagOrHash::Hash {
+            hash: self.tx_hash,
+            require_canonical: false,
+        }
     }
     fn trace_target(&self) -> TraceTarget {
         TraceTarget::Transaction
@@ -83,7 +86,10 @@ impl DebugTraceParams for MonadDebugTraceBlockByHashParams {
         matches!(self.tracer.tracer, Tracer::PreStateTracer)
     }
     fn block_tag_or_hash(&self) -> BlockTagOrHash {
-        BlockTagOrHash::Hash(self.block_hash)
+        BlockTagOrHash::Hash {
+            hash: self.block_hash,
+            require_canonical: false,
+        }
     }
     fn trace_target(&self) -> TraceTarget {
         TraceTarget::Block
@@ -103,7 +109,10 @@ pub enum TraceTarget {
 impl<T: DebugTraceParams> From<&T> for BlockTags {
     fn from(params: &T) -> Self {
         match params.block_tag_or_hash() {
-            BlockTagOrHash::Hash(_) => BlockTags::Latest,
+            BlockTagOrHash::Hash {
+                hash: _,
+                require_canonical: _,
+            } => BlockTags::Latest,
             BlockTagOrHash::BlockTags(tag) => tag,
         }
     }
@@ -113,7 +122,10 @@ impl TryFrom<BlockTagOrHash> for EthHash {
     type Error = JsonRpcError;
     fn try_from(value: BlockTagOrHash) -> Result<Self, Self::Error> {
         match value {
-            BlockTagOrHash::Hash(hash) => Ok(hash),
+            BlockTagOrHash::Hash {
+                hash,
+                require_canonical: _,
+            } => Ok(hash),
             BlockTagOrHash::BlockTags(_) => Err(JsonRpcError::internal_error(
                 "expected block hash, found tag".into(),
             )),
@@ -164,7 +176,10 @@ pub async fn monad_debug_trace_replay<T: Triedb>(
         }
         TraceTarget::Block => {
             let block_key = match params.block_tag_or_hash() {
-                BlockTagOrHash::Hash(block_hash) => {
+                BlockTagOrHash::Hash {
+                    hash: block_hash,
+                    require_canonical: _,
+                } => {
                     if let Some(block_num) = data_provider
                         .triedb_env
                         .get_block_number_by_hash(block_key, block_hash.0)

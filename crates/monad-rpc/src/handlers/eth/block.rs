@@ -74,7 +74,10 @@ pub async fn monad_eth_getBlockByHash<T: Triedb>(
     trace!("monad_eth_getBlockByHash: {params:?}");
     data_provider
         .get_block(
-            BlockTagOrHash::Hash(params.block_hash),
+            BlockTagOrHash::Hash {
+                hash: params.block_hash,
+                require_canonical: false,
+            },
             params.return_full_txns,
         )
         .await
@@ -124,7 +127,13 @@ pub async fn monad_eth_getBlockTransactionCountByHash<T: Triedb>(
 ) -> JsonRpcResult<Option<String>> {
     trace!("monad_eth_getBlockTransactionCountByHash: {params:?}");
     data_provider
-        .get_block(BlockTagOrHash::Hash(params.block_hash), true)
+        .get_block(
+            BlockTagOrHash::Hash {
+                hash: params.block_hash,
+                require_canonical: false,
+            },
+            true,
+        )
         .await
         .map_present_and_no_err(|block| format!("0x{:x}", block.transactions.len()))
 }

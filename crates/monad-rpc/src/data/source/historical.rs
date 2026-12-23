@@ -52,8 +52,26 @@ pub trait HistoricalDataSource: DynClone + Send + Sync {
                         .await
                 }
             },
-            BlockTagOrHash::Hash(hash) => {
-                self.try_resolve_block_hash(BlockHash::from(hash.0)).await
+            BlockTagOrHash::Hash {
+                hash,
+                require_canonical,
+            } => {
+                let Some(pointer) = self.try_resolve_block_hash(BlockHash::from(hash.0)).await?
+                else {
+                    return Ok(None);
+                };
+
+                if require_canonical {
+                    let Some(header) = self.get_block_header(pointer).await? else {
+                        return Ok(None);
+                    };
+
+                    if header.hash_slow() != BlockHash::from(hash.0) {
+                        return Ok(None);
+                    }
+                }
+
+                Ok(Some(pointer))
             }
         }
     }
