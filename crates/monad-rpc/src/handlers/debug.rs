@@ -502,7 +502,10 @@ pub async fn monad_debug_traceBlockByHash<T: Triedb>(
     trace!("monad_debugTraceBlockByHash: {params:?}");
 
     let (block_key, tx_hashes, call_frames) = data_provider
-        .get_block_call_frames(BlockTagOrHash::Hash(params.block_hash))
+        .get_block_call_frames(BlockTagOrHash::Hash {
+            hash: params.block_hash,
+            require_canonical: false,
+        })
         .await
         .to_jsonrpc_result()?
         .ok_or(JsonRpcError::block_not_found())?;

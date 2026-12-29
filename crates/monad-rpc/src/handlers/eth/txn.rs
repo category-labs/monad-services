@@ -390,7 +390,10 @@ pub async fn monad_eth_getTransactionByBlockHashAndIndex<T: Triedb>(
 
     data_provider
         .get_transaction_with_block_and_index(
-            BlockTagOrHash::Hash(params.block_hash),
+            BlockTagOrHash::Hash {
+                hash: params.block_hash,
+                require_canonical: false,
+            },
             params.index.0,
         )
         .await
