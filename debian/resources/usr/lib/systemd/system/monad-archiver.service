@@ -1,0 +1,31 @@
+[Unit]
+Description="Monad Archiver"
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/monad-archive archive \
+    --block-data-source ${BLOCK_DATA_SOURCE} \
+    --fallback-block-data-source ${FALLBACK_BLOCK_DATA_SOURCE} \
+    --archive-sink ${ARCHIVE_SINK} \
+    --bft-block-path ${BFT_BLOCK_PATH} \
+    --otel-endpoint ${OTEL_ENDPOINT} \
+    --max-concurrent-blocks ${MAX_CONCURRENT_BLOCKS}
+Environment="RUST_LOG=debug,h2=warn,tower=warn"
+EnvironmentFile=-/home/monad/.env
+Restart=always
+User=monad
+Group=monad
+DeviceAllow=/dev/triedb rw
+LimitNOFILE=1048576
+AllowedCPUs=13-14
+# Hugemem configs below
+LimitMEMLOCK=infinity
+MemoryDenyWriteExecute=false
+#SystemCallFilter=~@memlock
+ProtectKernelModules=no
+ProtectKernelLogs=no
+
+[Install]
+WantedBy=multi-user.target

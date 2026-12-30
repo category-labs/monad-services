@@ -1,0 +1,23 @@
+[Unit]
+Description="Monad Archive Checker"
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/monad
+ExecStart=/usr/bin/monad-archive check \
+    --bucket ${ARCHIVE_BUCKET} \
+    --otel-endpoint ${OTEL_ENDPOINT} \
+    --max-compute-threads 2 \
+    checker \
+    --recheck-freq-min 50 \
+    --init-replicas ${INIT_REPLICAS}
+EnvironmentFile=-/home/monad/.env
+Restart=always
+User=monad
+Group=monad
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
